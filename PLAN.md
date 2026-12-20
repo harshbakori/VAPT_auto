@@ -12,10 +12,10 @@
 - [x] WAF fingerprinting + passive bypass hints
 - [x] Infrastructure hardening checks (NSE: FTP/SSH/SMB/Redis/etc.)
 
-## Batch 3 — Extensibility & integration
-- [ ] Plugin system (`plugins/*.py` with `run(ctx)`)
-- [ ] Parallel module execution with worker limit
-- [ ] Burp Suite XML / OWASP ZAP JSON report import
+## Batch 3 — Extensibility & integration (implemented)
+- [x] Plugin system (`plugins/*.py` with `run(ctx)`)
+- [x] Parallel module execution with worker limit + global HTTP rate limiting
+- [x] Burp Suite XML / OWASP ZAP JSON report import
 
 ## Known limitations (require manual testing)
 - Business-logic abuse, complex authz chains, multi-step flows

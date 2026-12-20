@@ -4,9 +4,38 @@ import json
 import re
 import shlex
 import subprocess
+import threading
+import time
 import datetime as dt
 from pathlib import Path
 from typing import Any
+
+
+class RateLimiter:
+    """Simple thread-safe token bucket for HTTP probes."""
+
+    def __init__(self, rate: float) -> None:
+        self.rate = float(rate)
+        self.tokens = float(rate)
+        self.last = time.time()
+        self.lock = threading.Lock()
+
+    def wait(self) -> None:
+        with self.lock:
+            while self.tokens < 1:
+                now = time.time()
+                self.tokens += (now - self.last) * self.rate
+                self.last = now
+                time.sleep(0.02)
+            self.tokens -= 1
+
+
+_RATE_LIMITER: RateLimiter | None = None
+
+
+def set_rate_limit(rate: float) -> None:
+    global _RATE_LIMITER
+    _RATE_LIMITER = RateLimiter(rate) if rate and rate > 0 else None
 
 
 def now_utc_iso() -> str:
@@ -159,6 +188,9 @@ def http_request(
     Make an HTTP request using curl (already standard on Kali).
     Returns status, headers, body text, and raw response. Never raises.
     """
+    if _RATE_LIMITER is not None:
+        _RATE_LIMITER.wait()
+
     cmd = [
         "curl", "-sS", "-k", "-L", "-D", "-", "-i",
         "--max-time", str(timeout),

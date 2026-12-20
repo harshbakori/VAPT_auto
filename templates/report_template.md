@@ -81,6 +81,12 @@
 ### 5.12 Infrastructure Hardening Checks
 {{infra_checks}}
 
+### 5.13 External Report Imports
+{{imported_checks}}
+
+### 5.14 Plugin Checks
+{{plugin_checks}}
+
 ## 6. Raw Evidence Previews
 
 ### WhatWeb

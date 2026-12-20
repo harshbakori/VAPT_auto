@@ -13,8 +13,14 @@ def collect_findings(results: dict) -> list[dict]:
     for section, data in results.items():
         if section in ("errors", "auth"):
             continue
-        if isinstance(data, dict):
-            findings.extend(data.get("findings", []) or [])
+        if not isinstance(data, dict):
+            continue
+        findings.extend(data.get("findings", []) or [])
+        # Plugin results are nested: {"plugins": {"plugin_x": {"findings": [...]}}}
+        if "findings" not in data:
+            for value in data.values():
+                if isinstance(value, dict):
+                    findings.extend(value.get("findings", []) or [])
     return findings
 
 

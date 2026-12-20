@@ -25,6 +25,8 @@
   - HTTP desync/request-smuggling heuristics (CL.TE, TE.CL, obfuscated TE)
   - WAF fingerprinting + passive bypass hints
   - Infrastructure hardening via Nmap NSE (FTP anon, SMB signing, Redis, MongoDB, Telnet)
+  - Parallel module execution with worker limit and global HTTP rate limiting
+  - Plugin system (`plugins/*.py`) and Burp Suite / OWASP ZAP report imports
 - Organized evidence/output directory per target + timestamp
 - **CERT-In–style Markdown report** with severity table, CVSS/CWE/OWASP mapping, detailed findings, evidence, and declaration
 - Safe defaults (timeouts, scoped target host, authorization gate)
@@ -54,7 +56,11 @@ VAPT-auto/
 │   ├── findings.py       # Dedup, risk scoring, findings.json/summary.json
 │   ├── manual_plan.py    # Manual validation checklist generator
 │   ├── export.py         # HTML + PDF report export
+│   ├── plugins.py        # Plugin loader/runner
+│   ├── importers.py      # Burp XML / ZAP JSON importers
 │   └── report.py         # CERT-In style report generator
+├── plugins/
+│   └── example_plugin.py  # Example custom check
 ├── templates/
 │   └── report_template.md  # CERT-In style report template
 ├── wordlists/            # Optional custom wordlists
@@ -150,6 +156,22 @@ python3 vapt_auto.py --url https://example.com --authorized \
 }
 ```
 
+### Parallel, plugins & imports
+
+```bash
+# Parallel execution with 6 workers and max 10 HTTP probes/sec
+python3 vapt_auto.py --url https://target.tld --authorized \
+  --parallel --max-workers 6 --rate-limit 10
+
+# Custom plugins (plugins/*.py exposing run(ctx))
+python3 vapt_auto.py --url https://target.tld --authorized \
+  --plugins-dir ./plugins
+
+# Merge external scanner findings into the same report
+python3 vapt_auto.py --url https://target.tld --authorized \
+  --import-burp burp-report.xml --import-zap zap-report.json
+```
+
 ### Deep API / TLS / DNS options
 
 ```bash
@@ -185,7 +207,13 @@ Auth context is applied to curl-based recon, WhatWeb, Nikto, Gobuster/FFuf, Nucl
 - `--header "Name: value"`: Custom header (repeatable)
 - `--login-url URL` + `--login-data BODY`: Basic form login
 - `--jwt TOKEN`: JWT to analyse in the deep API module
-- `--skip nmap,nikto,gobuster,nuclei,whatweb,owasp,api,traversal,trivy,tls,api_deep,dns,auth`: Comma-separated modules/tools to skip
+- `--parallel`, `--max-workers N`: Run modules concurrently
+- `--rate-limit N`: Global HTTP probes per second (0 = unlimited)
+- `--plugins-dir PATH`, `--no-plugins`: Plugin directory / disable plugins
+- `--import-burp FILE`, `--import-zap FILE`: Import external findings
+- `--no-pdf`: Skip PDF export
+- `--allow-domain`, `--allow-cidr`, `--exclude-path`: Scope guards
+- `--skip ...`: Comma-separated modules/tools to skip
 
 ### Examples
 

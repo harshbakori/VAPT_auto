@@ -13,10 +13,14 @@ import datetime as dt
 import json
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import urlparse
 
-from modules.utils import ensure_dir, now_utc_iso, safe_slug, write_json
+from modules.utils import (
+    ensure_dir, now_utc_iso, safe_slug, write_json,
+    set_rate_limit, http_request, make_finding,
+)
 from modules.recon import run_recon
 from modules.network import run_network_scan
 from modules.web import run_web_scan
@@ -36,6 +40,8 @@ from modules.scope import Scope
 from modules.findings import collect_findings, dedupe_findings, write_finding_files
 from modules.manual_plan import generate_manual_plan
 from modules.export import export_html, export_pdf
+from modules.plugins import load_plugins, run_plugins
+from modules.importers import run_importers
 from modules.report import generate_report
 
 
@@ -107,6 +113,15 @@ def parse_args() -> argparse.Namespace:
     guard.add_argument("--allow-cidr", action="append", default=[], help="Allowed IP/CIDR (repeatable)")
     guard.add_argument("--exclude-path", action="append", default=[], help="Excluded URL path prefix (repeatable)")
     guard.add_argument("--no-pdf", action="store_true", help="Skip PDF export (HTML is always generated)")
+
+    ext = p.add_argument_group("execution & integration options")
+    ext.add_argument("--parallel", action="store_true", help="Run independent modules concurrently")
+    ext.add_argument("--max-workers", type=int, default=4, help="Max workers for --parallel (default: 4)")
+    ext.add_argument("--rate-limit", type=float, default=0, help="Max HTTP probes/sec across all modules (0 = unlimited)")
+    ext.add_argument("--plugins-dir", default="plugins", help="Directory containing plugin .py files")
+    ext.add_argument("--no-plugins", action="store_true", help="Disable plugin loading")
+    ext.add_argument("--import-burp", default="", help="Import findings from a Burp Suite XML report")
+    ext.add_argument("--import-zap", default="", help="Import findings from an OWASP ZAP JSON report")
     return p.parse_args()
 
 
@@ -149,9 +164,14 @@ def main() -> int:
         print(f"[!] {e}", file=sys.stderr)
         return 2
 
-    if args.threads < 1 or args.timeout < 30:
-        print("[!] --threads must be >=1 and --timeout must be >=30", file=sys.stderr)
+    if args.threads < 1 or args.timeout < 30 or args.max_workers < 1:
+        print("[!] --threads, --max-workers must be >=1 and --timeout must be >=30", file=sys.stderr)
         return 2
+    if args.rate_limit < 0:
+        print("[!] --rate-limit must be >=0", file=sys.stderr)
+        return 2
+
+    set_rate_limit(args.rate_limit)
 
     scope = Scope(args.allow_domain, args.allow_cidr, args.exclude_path)
     in_scope, scope_reason = scope.check_target(target)
@@ -189,6 +209,12 @@ def main() -> int:
         "auth": auth.masked(),
         "jwt_supplied": bool(args.jwt),
         "scope": scope.describe(),
+        "execution": {
+            "parallel": args.parallel,
+            "max_workers": args.max_workers if args.parallel else 1,
+            "rate_limit": args.rate_limit,
+        },
+        "plugins_enabled": not args.no_plugins,
         "tool_inventory": tools,
         "output_dir": str(scan_dir),
         "notes": [
@@ -286,17 +312,62 @@ def main() -> int:
             timeout=args.timeout, auth=auth)),
     ]
 
-    for name, fn in scan_steps:
+    pending = [(name, fn) for name, fn in scan_steps if name not in skip]
+    for name, _ in scan_steps:
         if name in skip:
             print(f"[>] Skipping module: {name}")
             results[name] = {"checks": [{"name": name, "status": "skipped"}], "findings": []}
-            continue
-        print(f"[>] Running module: {name}")
+
+    def run_one(name: str, fn):
+        if not args.parallel:
+            print(f"[>] Running module: {name}")
         try:
-            results[name] = fn()
+            return name, fn(), None
         except Exception as e:
-            results["errors"].append(f"{name}: {e}")
-            results[name] = {"checks": [], "findings": [], "error": str(e)}
+            return name, {"checks": [], "findings": [], "error": str(e)}, f"{name}: {e}"
+
+    if args.parallel:
+        print(f"[>] Running {len(pending)} modules in parallel (max_workers={args.max_workers})")
+        with ThreadPoolExecutor(max_workers=args.max_workers) as pool:
+            futures = {pool.submit(run_one, name, fn): name for name, fn in pending}
+            for future in as_completed(futures):
+                name, data, error = future.result()
+                results[name] = data
+                if error:
+                    results["errors"].append(error)
+                print(f"[<] Finished module: {name}")
+    else:
+        for name, fn in pending:
+            _, data, error = run_one(name, fn)
+            results[name] = data
+            if error:
+                results["errors"].append(error)
+
+    # Imported findings from external scanners
+    if args.import_burp or args.import_zap:
+        print("[>] Importing external scanner reports")
+        results["imported"] = run_importers(args.import_burp, args.import_zap)
+
+    # User plugins
+    plugins_dir = Path(args.plugins_dir).expanduser().resolve()
+    if args.no_plugins:
+        results["plugins"] = {"checks": [{"name": "plugins", "status": "skipped", "reason": "disabled"}], "findings": []}
+    else:
+        plugins = load_plugins(plugins_dir)
+        if plugins:
+            print(f"[>] Running {len(plugins)} plugin(s) from {plugins_dir}")
+            ctx = {
+                "target": target, "tools": tools, "skip": skip,
+                "timeout": args.timeout, "profile": args.profile,
+                "auth": auth, "scope": scope, "raw_dir": raw_dir,
+                "http_request": http_request, "make_finding": make_finding,
+            }
+            results["plugins"] = run_plugins(plugins, ctx)
+        else:
+            results["plugins"] = {"checks": [], "findings": []}
+    meta["plugins_loaded"] = sum(
+        1 for k in results.get("plugins", {}) if k.startswith("plugin_")
+    )
 
     # Findings: collect, dedupe, enforce scope
     raw_findings = collect_findings(results)

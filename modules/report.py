@@ -137,6 +137,8 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
     desync = results.get("desync", {})
     waf = results.get("waf", {})
     infra = results.get("infra", {})
+    imported = results.get("imported", {})
+    plugins = results.get("plugins", {})
     auth = meta.get("auth", {})
     auth_preflight = results.get("auth", {})
     errors = results.get("errors", [])
@@ -145,7 +147,7 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
         all_findings = list(findings)
     else:
         all_findings = []
-        for section in (owasp, api, traversal, trivy, tls, api_deep, dns, desync, waf, infra):
+        for section in (owasp, api, traversal, trivy, tls, api_deep, dns, desync, waf, infra, imported, plugins):
             all_findings.extend(section.get("findings", []) or [])
 
     nuclei_hits = vuln.get("nuclei_hits", []) or []
@@ -188,7 +190,8 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
             "10. DNS and email-security checks: AXFR, SPF, DMARC, DKIM, CAA, security.txt\n"
             "11. HTTP desync/request-smuggling heuristics and WAF detection\n"
             "12. Infrastructure service hardening checks (Nmap NSE)\n"
-            "13. Manual validation of all automated findings (required before final sign-off)"
+            "13. Optional plugin checks and external Burp/ZAP finding imports\n"
+            "14. Manual validation of all automated findings (required before final sign-off)"
         ),
         "{{tools}}": tools_lines,
         "{{auth_context}}": (
@@ -240,6 +243,11 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
         "{{desync_checks}}": _render_checks(desync.get("checks", [])),
         "{{waf_checks}}": _render_checks(waf.get("checks", [])),
         "{{infra_checks}}": _render_checks(infra.get("checks", [])),
+        "{{imported_checks}}": _render_checks(imported.get("checks", [])) if imported else "_No external reports imported._",
+        "{{plugin_checks}}": (
+            "\n".join(f"- **{k}**: {_render_checks(v.get('checks', []))}" for k, v in plugins.items())
+            if plugins else "_No plugins loaded._"
+        ),
         "{{whatweb_preview}}": (recon.get("whatweb_preview") or "_No WhatWeb output._").strip(),
         "{{nmap_preview}}": (network.get("nmap_preview") or "_No Nmap output._").strip(),
         "{{nikto_preview}}": (web.get("nikto_preview") or "_No Nikto output._").strip(),
