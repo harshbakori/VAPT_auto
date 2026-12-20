@@ -25,6 +25,9 @@ from modules.owasp import run_owasp_checks
 from modules.api import run_api_checks
 from modules.traversal import run_traversal_checks
 from modules.trivy import run_trivy_scan
+from modules.tls import run_tls_scan
+from modules.api_deep import run_api_deep
+from modules.dns_config import run_dns_config
 from modules.auth import auth_from_args
 from modules.report import generate_report
 
@@ -57,7 +60,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--skip",
         default="",
-        help="Comma-separated tools/modules to skip (e.g. nikto,gobuster,nuclei,api,traversal,owasp,trivy)",
+        help="Comma-separated tools/modules to skip (e.g. nikto,nuclei,api,tls,api_deep,dns)",
     )
     p.add_argument(
         "--trivy-mode",
@@ -88,6 +91,9 @@ def parse_args() -> argparse.Namespace:
         "--login-data", default="",
         help="POST body for form login, e.g. 'username=admin&password=pass'",
     )
+
+    deep = p.add_argument_group("deep scan options")
+    deep.add_argument("--jwt", default="", help="JWT token to analyse in the deep API module")
     return p.parse_args()
 
 
@@ -111,7 +117,7 @@ def validate_url(url: str) -> dict:
 def tool_inventory() -> dict:
     tools = [
         "nmap", "whatweb", "nikto", "nuclei", "curl", "gobuster",
-        "ffuf", "sqlmap", "trivy", "getent",
+        "ffuf", "sqlmap", "trivy", "getent", "dig", "openssl", "testssl.sh", "testssl",
     ]
     return {t: bool(shutil.which(t)) for t in tools}
 
@@ -162,6 +168,7 @@ def main() -> int:
         "skip": sorted(skip),
         "trivy": {"mode": args.trivy_mode, "target": args.trivy_target or None},
         "auth": auth.masked(),
+        "jwt_supplied": bool(args.jwt),
         "tool_inventory": tools,
         "output_dir": str(scan_dir),
         "notes": [
@@ -196,6 +203,7 @@ def main() -> int:
     results = {
         "recon": {}, "network": {}, "web": {}, "vuln": {},
         "owasp": {}, "api": {}, "traversal": {}, "trivy": {},
+        "tls": {}, "api_deep": {}, "dns": {},
         "auth": {}, "errors": [],
     }
 
@@ -236,6 +244,15 @@ def main() -> int:
         ("trivy", lambda: run_trivy_scan(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
             timeout=args.timeout, mode=args.trivy_mode, scan_target=args.trivy_target, auth=auth)),
+        ("tls", lambda: run_tls_scan(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, auth=auth)),
+        ("api_deep", lambda: run_api_deep(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, profile=args.profile, auth=auth, jwt_token=args.jwt)),
+        ("dns", lambda: run_dns_config(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, auth=auth)),
     ]
 
     for name, fn in scan_steps:

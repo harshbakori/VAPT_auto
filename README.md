@@ -19,6 +19,9 @@
   - Path traversal / LFI probes
   - Nuclei signature scans
   - Trivy (container image / filesystem / repo / IaC CVE scanning; optional)
+  - TLS/SSL configuration (testssl.sh if installed, otherwise Nmap `ssl-enum-ciphers` + openssl certificate/protocol checks)
+  - Deep API: JS endpoint extraction, JWT analysis (alg:none/missing exp/expired/kid), BOLA-style ID probing, method/content-type tampering
+  - DNS/email security: zone transfer (AXFR), SPF, DMARC, DKIM, CAA, and security.txt
 - Organized evidence/output directory per target + timestamp
 - **CERT-In–style Markdown report** with severity table, CVSS/CWE/OWASP mapping, detailed findings, evidence, and declaration
 - Safe defaults (timeouts, scoped target host, authorization gate)
@@ -38,6 +41,9 @@ VAPT-auto/
 │   ├── api.py            # API/GraphQL checks
 │   ├── traversal.py      # Path traversal / LFI probes
 │   ├── trivy.py          # Trivy image/fs/repo CVE scan
+│   ├── tls.py            # TLS/SSL config checks
+│   ├── api_deep.py       # JS endpoints, JWT, BOLA, method tampering
+│   ├── dns_config.py     # AXFR, SPF/DMARC/DKIM/CAA, security.txt
 │   └── report.py         # CERT-In style report generator
 ├── templates/
 │   └── report_template.md  # CERT-In style report template
@@ -134,6 +140,20 @@ python3 vapt_auto.py --url https://example.com --authorized \
 }
 ```
 
+### Deep API / TLS / DNS options
+
+```bash
+# Analyse a JWT explicitly (also auto-detected in headers/body)
+python3 vapt_auto.py --url https://target.tld --authorized \
+  --jwt "eyJhbGciOi..." --profile full
+
+# Skip the slower deep modules
+python3 vapt_auto.py --url https://target.tld --authorized \
+  --skip api_deep,dns,tls
+```
+
+Deep API module needs no extra tools. TLS module uses `testssl.sh` when available and falls back to `nmap` + `openssl`. DNS module uses `dig` (dnsutils). All are applied with your auth context where relevant.
+
 Auth context is applied to curl-based recon, WhatWeb, Nikto, Gobuster/FFuf, Nuclei, and all OWASP/API/traversal HTTP probes. A preflight check records whether the session appears valid. Secrets are masked in `report.md`/`meta.json`, but **raw tool logs under `raw/` contain live session material — redact before sharing**.
 
 ### Options
@@ -154,7 +174,8 @@ Auth context is applied to curl-based recon, WhatWeb, Nikto, Gobuster/FFuf, Nucl
 - `--token TOKEN`: Bearer token (`Authorization: Bearer ...`)
 - `--header "Name: value"`: Custom header (repeatable)
 - `--login-url URL` + `--login-data BODY`: Basic form login
-- `--skip nmap,nikto,gobuster,nuclei,whatweb,owasp,api,traversal,trivy,auth`: Comma-separated modules/tools to skip
+- `--jwt TOKEN`: JWT to analyse in the deep API module
+- `--skip nmap,nikto,gobuster,nuclei,whatweb,owasp,api,traversal,trivy,tls,api_deep,dns,auth`: Comma-separated modules/tools to skip
 
 ### Examples
 

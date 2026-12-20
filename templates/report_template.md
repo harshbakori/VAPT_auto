@@ -60,6 +60,15 @@
 ### 5.6 Trivy Checks
 {{trivy_checks}}
 
+### 5.7 TLS / SSL Configuration Checks
+{{tls_checks}}
+
+### 5.8 Deep API Checks
+{{api_deep_checks}}
+
+### 5.9 DNS & security.txt Checks
+{{dns_checks}}
+
 ## 6. Raw Evidence Previews
 
 ### WhatWeb
@@ -85,6 +94,21 @@
 ### Trivy
 ```text
 {{trivy_preview}}
+```
+
+### TLS / SSL
+```text
+{{tls_preview}}
+```
+
+### Deep API
+```text
+{{api_deep_preview}}
+```
+
+### DNS / security.txt
+```text
+{{dns_preview}}
 ```
 
 ## 7. Execution Logs

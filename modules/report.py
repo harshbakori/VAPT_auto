@@ -130,12 +130,15 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
     api = results.get("api", {})
     traversal = results.get("traversal", {})
     trivy = results.get("trivy", {})
+    tls = results.get("tls", {})
+    api_deep = results.get("api_deep", {})
+    dns = results.get("dns", {})
     auth = meta.get("auth", {})
     auth_preflight = results.get("auth", {})
     errors = results.get("errors", [])
 
     all_findings = []
-    for section in (owasp, api, traversal, trivy):
+    for section in (owasp, api, traversal, trivy, tls, api_deep, dns):
         all_findings.extend(section.get("findings", []) or [])
 
     nuclei_hits = vuln.get("nuclei_hits", []) or []
@@ -172,7 +175,10 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
             "5. API endpoint discovery, GraphQL introspection, and error analysis\n"
             "6. Path traversal / LFI probes\n"
             "7. Vulnerability scanning (Nuclei) and dependency/container scanning (Trivy, when configured)\n"
-            "8. Manual validation of all automated findings (required before final sign-off)"
+            "8. TLS/SSL configuration review (testssl.sh, or Nmap/openssl fallback)\n"
+            "9. Deep API checks: JS endpoint extraction, JWT analysis, BOLA-style ID probing, method/content-type tampering\n"
+            "10. DNS and email-security checks: AXFR, SPF, DMARC, DKIM, CAA, security.txt\n"
+            "11. Manual validation of all automated findings (required before final sign-off)"
         ),
         "{{tools}}": tools_lines,
         "{{auth_context}}": (
@@ -212,11 +218,38 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
         "{{api_checks}}": _render_checks(api.get("checks", [])),
         "{{traversal_checks}}": _render_checks(traversal.get("checks", [])),
         "{{trivy_checks}}": _render_checks(trivy.get("checks", [])),
+        "{{tls_checks}}": _render_checks(tls.get("checks", [])),
+        "{{api_deep_checks}}": _render_checks(api_deep.get("checks", [])),
+        "{{dns_checks}}": _render_checks(dns.get("checks", [])),
         "{{whatweb_preview}}": (recon.get("whatweb_preview") or "_No WhatWeb output._").strip(),
         "{{nmap_preview}}": (network.get("nmap_preview") or "_No Nmap output._").strip(),
         "{{nikto_preview}}": (web.get("nikto_preview") or "_No Nikto output._").strip(),
         "{{nuclei_preview}}": (vuln.get("nuclei_preview") or "_No Nuclei output._").strip(),
         "{{trivy_preview}}": (trivy.get("evidence", {}).get("preview") or "_No Trivy output (configure --trivy-target)._").strip(),
+        "{{tls_preview}}": (
+            tls.get("evidence", {}).get("nmap_ciphers_preview")
+            or tls.get("evidence", {}).get("testssl_preview")
+            or tls.get("evidence", {}).get("openssl_cert_preview")
+            or "_No TLS output (target may not be HTTPS)._"
+        ).strip(),
+        "{{api_deep_preview}}": (
+            "Discovered API paths:\n"
+            + "\n".join(f"- `{p}`" for p in api_deep.get("evidence", {}).get("discovered_api_paths", [])[:30])
+            + "\n\nJWT analysis:\n"
+            + "\n".join(f"- source={t.get('source')}, decoded={t.get('decoded')}" for t in api_deep.get("evidence", {}).get("jwt_tokens", []))
+            + "\n\nMethod matrix:\n"
+            + "\n".join(f"- {m.get('method')}: {m.get('status')}" for m in api_deep.get("evidence", {}).get("method_matrix", []))
+        ).strip(),
+        "{{dns_preview}}": (
+            "Nameservers:\n" + str(dns.get("evidence", {}).get("nameservers", ""))
+            + "\n\nSPF:\n" + str(dns.get("evidence", {}).get("spf", ""))
+            + "\n\nDMARC:\n" + str(dns.get("evidence", {}).get("dmarc", ""))
+            + "\n\nDKIM selectors: " + str(dns.get("evidence", {}).get("dkim_selectors_found", []))
+            + "\n\nCAA:\n" + str(dns.get("evidence", {}).get("caa", ""))
+            + "\n\nsecurity.txt:\n"
+            + "\n".join(f"- {e.get('path')}: status={e.get('status')}, contact={e.get('contact')}"
+                        for e in dns.get("evidence", {}).get("security_txt", []))
+        ).strip(),
         "{{errors}}": _render_list(errors, "_No execution errors recorded._"),
         "{{notes}}": "\n".join(f"- {n}" for n in meta.get("notes", [])) or "- None",
         "{{declaration}}": (

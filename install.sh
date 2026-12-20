@@ -4,7 +4,7 @@ set -euo pipefail
 echo "[+] Installing VAPT Auto recommended tools (Kali/Debian apt)..."
 if command -v apt >/dev/null 2>&1; then
   sudo apt update
-  sudo apt install -y python3 nmap whatweb nikto nuclei curl gobuster ffuf sqlmap
+  sudo apt install -y python3 nmap whatweb nikto nuclei curl gobuster ffuf sqlmap dnsutils openssl
 
   # Trivy: container image / filesystem / repo / IaC vulnerability scanner
   if ! command -v trivy >/dev/null 2>&1; then
