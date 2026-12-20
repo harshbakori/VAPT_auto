@@ -144,3 +144,127 @@ def extract_nuclei_hits(text: str, max_hits: int = 100) -> list[str]:
             if line.strip().startswith("[") and "info]" not in line.lower():
                 hits.append(line.strip()[:1000])
     return hits[:max_hits]
+
+
+def http_request(
+    url: str,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    data: str | None = None,
+    timeout: int = 20,
+    path_as_is: bool = False,
+    max_body_chars: int = 20000,
+) -> dict:
+    """
+    Make an HTTP request using curl (already standard on Kali).
+    Returns status, headers, body text, and raw response. Never raises.
+    """
+    cmd = [
+        "curl", "-sS", "-k", "-L", "-D", "-", "-i",
+        "--max-time", str(timeout),
+        "-X", method,
+    ]
+    if path_as_is:
+        cmd.append("--path-as-is")
+    for k, v in (headers or {}).items():
+        cmd += ["-H", f"{k}: {v}"]
+    if data is not None:
+        cmd += ["--data", data]
+    cmd.append(url)
+
+    result = {
+        "url": url,
+        "method": method,
+        "headers_sent": headers or {},
+        "status": None,
+        "response_headers": {},
+        "body": "",
+        "raw": "",
+        "error": None,
+    }
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+        raw = proc.stdout or ""
+        result["raw"] = raw[: max_body_chars * 2]
+        if proc.stderr:
+            result["error"] = proc.stderr.strip()[:2000]
+
+        # curl -i -D - prints headers twice; split on first blank line after status section
+        parts = raw.split("\r\n\r\n", 1)
+        if len(parts) == 1:
+            parts = raw.split("\n\n", 1)
+        header_block = parts[0] if parts else ""
+        body = parts[1] if len(parts) > 1 else ""
+        # If -D - duplicated headers, body may begin with another header block
+        if body.lstrip().lower().startswith("http/"):
+            inner = body.split("\r\n\r\n", 1)
+            if len(inner) == 1:
+                inner = body.split("\n\n", 1)
+            header_block = inner[0] if inner else header_block
+            body = inner[1] if len(inner) > 1 else body
+
+        lines = header_block.splitlines()
+        for line in lines:
+            if line.lower().startswith("http/"):
+                pieces = line.split()
+                if len(pieces) >= 2 and pieces[1].isdigit():
+                    result["status"] = int(pieces[1])
+            elif ":" in line:
+                k, v = line.split(":", 1)
+                result["response_headers"][k.strip().lower()] = v.strip()
+        result["body"] = body[:max_body_chars]
+    except subprocess.TimeoutExpired:
+        result["error"] = f"timeout after {timeout}s"
+    except Exception as e:
+        result["error"] = str(e)
+    return result
+
+
+def make_finding(
+    fid: str,
+    title: str,
+    severity: str,
+    cvss: str,
+    cvss_vector: str,
+    cwe: str,
+    owasp: str,
+    affected: str,
+    parameter: str,
+    description: str,
+    evidence: str,
+    impact: str,
+    remediation: str,
+    reference: str = "",
+    status: str = "Open",
+) -> dict:
+    return {
+        "id": fid,
+        "title": title,
+        "severity": severity,
+        "cvss": cvss,
+        "cvss_vector": cvss_vector,
+        "cwe": cwe,
+        "owasp": owasp,
+        "affected_url": affected,
+        "parameter": parameter,
+        "description": description,
+        "evidence": evidence[:4000],
+        "impact": impact,
+        "remediation": remediation,
+        "reference": reference,
+        "status": status,
+    }
+
+
+SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Informational"]
+
+
+def severity_counts(findings: list[dict]) -> dict[str, int]:
+    counts = {s: 0 for s in SEVERITY_ORDER}
+    for f in findings:
+        sev = f.get("severity", "Informational")
+        if sev not in counts:
+            counts[sev] = 0
+        counts[sev] += 1
+    return counts
+

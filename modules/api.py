@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from .utils import http_request, make_finding
+
+
+API_PATHS = [
+    "/api", "/api/v1", "/api/v2", "/graphql", "/graphiql",
+    "/swagger", "/swagger-ui.html", "/swagger/index.html",
+    "/openapi.json", "/api-docs", "/docs", "/redoc",
+    "/actuator", "/actuator/env", "/.env", "/api/users",
+]
+
+GRAPHQL_INTROSPECTION = {
+    "query": """
+    query IntrospectionQuery {
+      __schema {
+        queryType { name }
+        mutationType { name }
+        types { name kind fields { name } }
+      }
+    }
+    """
+}
+
+SQLI_ERRORS = ["sql syntax", "unclosed quotation", "mysql", "postgresql", "sqlite", "ora-", "odbc"]
+
+STACK_ERRORS = ["traceback", "exception", "stack trace", "at ", "runtimeerror", "nullpointerexception"]
+
+
+def _sev_to_cvss(sev: str) -> tuple[str, str]:
+    return {
+        "Critical": ("9.8", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),
+        "High": ("8.1", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:L"),
+        "Medium": ("5.3", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"),
+        "Low": ("3.7", "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+        "Informational": ("0.0", "N/A"),
+    }.get(sev, ("0.0", "N/A"))
+
+
+def _base(target: dict) -> str:
+    return target["url"].rstrip("/")
+
+
+def run_api_checks(
+    target: dict,
+    raw_dir: Path,
+    tools: dict,
+    skip: set[str],
+    timeout: int,
+    profile: str,
+) -> dict:
+    results: dict = {"checks": [], "findings": [], "evidence": {}}
+    base = _base(target)
+    findings = results["findings"]
+    to = min(timeout, 25)
+
+    # --- API endpoint discovery (shallow, authorized) ---
+    discovered = []
+    for p in API_PATHS:
+        u = base + p
+        r = http_request(u, timeout=to)
+        status = r["status"]
+        body_l = r["body"].lower()
+        looks_api = (
+            status == 200
+            and (
+                '"' in r["body"][:200]
+                or "swagger" in body_l
+                or "openapi" in body_l
+                or "graphql" in body_l
+                or "actuator" in body_l
+            )
+        )
+        results["checks"].append({"name": f"endpoint:{p}", "status": str(status), "api_like": bool(looks_api)})
+        if looks_api:
+            discovered.append({"path": p, "status": status, "snippet": r["body"][:500]})
+            if p in ("/swagger", "/swagger-ui.html", "/swagger/index.html", "/api-docs", "/docs", "/redoc", "/openapi.json"):
+                cvss, vector = _sev_to_cvss("Medium")
+                findings.append(
+                    make_finding(
+                        fid=f"API-DOCS-{p.strip('/').replace('/', '_').upper()}",
+                        title=f"API Documentation Exposed: {p}",
+                        severity="Medium",
+                        cvss=cvss,
+                        cvss_vector=vector,
+                        cwe="CWE-200",
+                        owasp="A5:2021 Security Misconfiguration",
+                        affected=u,
+                        parameter="URL path",
+                        description="API documentation/Swagger/OpenAPI definition is publicly accessible and may reveal internal endpoints, parameters, and authentication schemes.",
+                        evidence=r["body"][:1500],
+                        impact="Information disclosure that accelerates targeted attacks against APIs.",
+                        remediation="Restrict API docs to authenticated/internal users or disable in production.",
+                        reference="https://cwe.mitre.org/data/definitions/200.html",
+                    )
+                )
+            if p.startswith("/actuator"):
+                cvss, vector = _sev_to_cvss("High")
+                findings.append(
+                    make_finding(
+                        fid=f"API-ACTUATOR-{p.strip('/').replace('/', '_').upper()}",
+                        title=f"Spring Boot Actuator Endpoint Exposed: {p}",
+                        severity="High",
+                        cvss=cvss,
+                        cvss_vector=vector,
+                        cwe="CWE-16",
+                        owasp="A5:2021 Security Misconfiguration",
+                        affected=u,
+                        parameter="URL path",
+                        description="Spring Boot Actuator endpoint is reachable without authentication and may expose environment/configuration data.",
+                        evidence=r["body"][:2000],
+                        impact="Exposure of secrets, configuration, and internal application state.",
+                        remediation="Restrict actuator endpoints via Spring Security and expose only health/info over the internet.",
+                        reference="https://docs.spring.io/spring-boot/docs/current/reference/html/actuator.html",
+                    )
+                )
+    results["evidence"]["discovered_endpoints"] = discovered
+
+    # --- GraphQL introspection ---
+    gql_url = base + "/graphql"
+    gql = http_request(
+        gql_url,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        data=json.dumps(GRAPHQL_INTROSPECTION),
+        timeout=to,
+    )
+    results["evidence"]["graphql"] = {"status": gql["status"], "body": gql["body"][:2000]}
+    if gql["status"] == 200 and "__schema" in gql["body"]:
+        cvss, vector = _sev_to_cvss("Medium")
+        findings.append(
+            make_finding(
+                fid="API-GQL-INTROSPECTION",
+                title="GraphQL Introspection Enabled",
+                severity="Medium",
+                cvss=cvss,
+                cvss_vector=vector,
+                cwe="CWE-200",
+                owasp="A5:2021 Security Misconfiguration",
+                affected=gql_url,
+                parameter="GraphQL query",
+                description="GraphQL introspection is enabled, allowing anyone to enumerate the full schema, types, fields, and mutations.",
+                evidence=gql["body"][:2000],
+                impact="Information disclosure that enables targeted field-level attacks (including BOLA testing).",
+                remediation="Disable introspection in production or restrict it to authenticated contexts.",
+                reference="https://graphql.org/learn/introspection/",
+            )
+        )
+
+    # --- HTTP method check (OPTIONS) ---
+    opt = http_request(base + "/", method="OPTIONS", timeout=to)
+    allow = opt["response_headers"].get("allow", "")
+    results["evidence"]["options"] = {"status": opt["status"], "allow": allow}
+    dangerous_methods = [m for m in ("PUT", "DELETE", "PATCH", "TRACE") if m in allow.upper()]
+    if dangerous_methods:
+        cvss, vector = _sev_to_cvss("Medium")
+        findings.append(
+            make_finding(
+                fid="API-METHODS",
+                title="Dangerous HTTP Methods Allowed",
+                severity="Medium",
+                cvss=cvss,
+                cvss_vector=vector,
+                cwe="CWE-650",
+                owasp="A5:2021 Security Misconfiguration",
+                affected=base + "/",
+                parameter="OPTIONS Allow header",
+                description=f"The server advertises dangerous HTTP methods: {', '.join(dangerous_methods)}.",
+                evidence=f"Allow: {allow}",
+                impact="Potential file modification/deletion or request reflection (TRACE) if methods are actually enabled.",
+                remediation="Disable unused HTTP methods at the web server/framework level.",
+                reference="https://cwe.mitre.org/data/definitions/650.html",
+            )
+        )
+
+    # --- Verbose error / stack trace probe (standard/full only) ---
+    if profile != "quick":
+        err_url = base + "/?id='"
+        r = http_request(err_url, timeout=to)
+        low = r["body"].lower()
+        hit = None
+        if any(e in low for e in SQLI_ERRORS):
+            hit = "sql"
+        elif any(e in low for e in STACK_ERRORS):
+            hit = "stack"
+        results["checks"].append({"name": "verbose_error", "status": "hit" if hit else "clean"})
+        if hit:
+            cvss, vector = _sev_to_cvss("Medium" if hit == "sql" else "Low")
+            findings.append(
+                make_finding(
+                    fid=f"API-ERR-{hit.upper()}",
+                    title=("SQL Error Disclosure on API/App Parameter" if hit == "sql" else "Stack Trace / Verbose Error Disclosure"),
+                    severity="Medium" if hit == "sql" else "Low",
+                    cvss=cvss,
+                    cvss_vector=vector,
+                    cwe="CWE-209",
+                    owasp="A5:2021 Security Misconfiguration",
+                    affected=err_url,
+                    parameter="id",
+                    description="Error-triggering input caused verbose error output from the application/API.",
+                    evidence=r["body"][:2000],
+                    impact="Leakage of internal implementation details useful for further exploitation.",
+                    remediation="Return generic error messages to clients; log detailed errors server-side only.",
+                    reference="https://cwe.mitre.org/data/definitions/209.html",
+                )
+            )
+
+    return results

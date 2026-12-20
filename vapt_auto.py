@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 import shutil
 import sys
 from pathlib import Path
@@ -21,15 +20,20 @@ from modules.recon import run_recon
 from modules.network import run_network_scan
 from modules.web import run_web_scan
 from modules.vuln import run_vuln_scan
+from modules.owasp import run_owasp_checks
+from modules.api import run_api_checks
+from modules.traversal import run_traversal_checks
+from modules.trivy import run_trivy_scan
 from modules.report import generate_report
 
 
 SUPPORTED_PROFILES = {"quick", "standard", "full"}
+SUPPORTED_TRIVY_MODES = {"image", "fs", "repo"}
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="VAPT Auto - Authorized web VAPT automation (Kali-friendly scaffold)"
+        description="VAPT Auto - Authorized web/API/infra VAPT automation (CERT-In style reporting)"
     )
     p.add_argument("--url", required=True, help="Target URL (e.g. https://example.com)")
     p.add_argument(
@@ -37,6 +41,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Confirm you have explicit permission to test this target (required)",
     )
+    p.add_argument("--client", default="Authorized Entity", help="Client/entity name for report header")
     p.add_argument("--out", default="reports", help="Base output directory (default: reports)")
     p.add_argument(
         "--profile",
@@ -50,7 +55,18 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--skip",
         default="",
-        help="Comma-separated tools/modules to skip (e.g. nikto,gobuster,nuclei)",
+        help="Comma-separated tools/modules to skip (e.g. nikto,gobuster,nuclei,api,traversal,owasp,trivy)",
+    )
+    p.add_argument(
+        "--trivy-mode",
+        default="image",
+        choices=sorted(SUPPORTED_TRIVY_MODES),
+        help="Trivy scan mode: image, fs, repo (default: image)",
+    )
+    p.add_argument(
+        "--trivy-target",
+        default="",
+        help="Target for Trivy: image name, directory path, or repo path/URL (optional)",
     )
     return p.parse_args()
 
@@ -73,7 +89,10 @@ def validate_url(url: str) -> dict:
 
 
 def tool_inventory() -> dict:
-    tools = ["nmap", "whatweb", "nikto", "nuclei", "curl", "gobuster", "ffuf", "sqlmap"]
+    tools = [
+        "nmap", "whatweb", "nikto", "nuclei", "curl", "gobuster",
+        "ffuf", "sqlmap", "trivy", "getent",
+    ]
     return {t: bool(shutil.which(t)) for t in tools}
 
 
@@ -106,29 +125,31 @@ def main() -> int:
     tools = tool_inventory()
     meta = {
         "tool": "VAPT Auto",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "started_at": now_utc_iso(),
+        "client": args.client,
         "target": target,
         "profile": args.profile,
         "threads": args.threads,
         "timeout": args.timeout,
         "skip": sorted(skip),
+        "trivy": {"mode": args.trivy_mode, "target": args.trivy_target or None},
         "tool_inventory": tools,
         "output_dir": str(scan_dir),
         "notes": [
-            "Automated scan only. Manual validation required.",
-            "Run only with explicit authorization.",
+            "Automated scan only. Manual validation required before CERT-In submission.",
+            "Run only with explicit written authorization.",
         ],
     }
     write_json(scan_dir / "meta.json", meta)
 
-    print("=" * 72)
-    print("VAPT Auto (authorized scan)")
+    print("=" * 74)
+    print("VAPT Auto (authorized scan) - CERT-In style reporting")
     print(f"Target:  {target['url']}")
     print(f"Host:    {target['host']}")
     print(f"Profile: {args.profile}")
     print(f"Output:  {scan_dir}")
-    print("=" * 72)
+    print("=" * 74)
     print("[*] Tool availability:")
     for name, ok in tools.items():
         print(f"    - {name}: {'YES' if ok else 'NO'}")
@@ -136,65 +157,49 @@ def main() -> int:
         print(f"[*] Skipping: {', '.join(sorted(skip))}")
 
     results = {
-        "recon": {},
-        "network": {},
-        "web": {},
-        "vuln": {},
+        "recon": {}, "network": {}, "web": {}, "vuln": {},
+        "owasp": {}, "api": {}, "traversal": {}, "trivy": {},
         "errors": [],
     }
 
-    # Recon
-    try:
-        results["recon"] = run_recon(
-            target=target,
-            raw_dir=raw_dir,
-            tools=tools,
-            skip=skip,
-            timeout=args.timeout,
-        )
-    except Exception as e:
-        results["errors"].append(f"recon: {e}")
+    scan_steps = [
+        ("recon", lambda: run_recon(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip, timeout=args.timeout)),
+        ("network", lambda: run_network_scan(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, profile=args.profile)),
+        ("web", lambda: run_web_scan(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, threads=args.threads,
+            profile=args.profile, wordlist=args.wordlist)),
+        ("vuln", lambda: run_vuln_scan(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, profile=args.profile)),
+        ("owasp", lambda: run_owasp_checks(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, profile=args.profile)),
+        ("api", lambda: run_api_checks(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, profile=args.profile)),
+        ("traversal", lambda: run_traversal_checks(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, profile=args.profile)),
+        ("trivy", lambda: run_trivy_scan(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, mode=args.trivy_mode, scan_target=args.trivy_target)),
+    ]
 
-    # Network scan
-    try:
-        results["network"] = run_network_scan(
-            target=target,
-            raw_dir=raw_dir,
-            tools=tools,
-            skip=skip,
-            timeout=args.timeout,
-            profile=args.profile,
-        )
-    except Exception as e:
-        results["errors"].append(f"network: {e}")
-
-    # Web scan
-    try:
-        results["web"] = run_web_scan(
-            target=target,
-            raw_dir=raw_dir,
-            tools=tools,
-            skip=skip,
-            timeout=args.timeout,
-            threads=args.threads,
-            profile=args.profile,
-            wordlist=args.wordlist,
-        )
-    except Exception as e:
-        results["errors"].append(f"web: {e}")
-
-    # Vulnerability scan
-    try:
-        results["vuln"] = run_vuln_scan(
-            target=target,
-            raw_dir=raw_dir,
-            tools=tools,
-            skip=skip,
-            timeout=args.timeout,
-            profile=args.profile,
-        )
-    except Exception as e:
-        results["errors"].append(f"vuln: {e}")
+    for name, fn in scan_steps:
+        if name in skip:
+            print(f"[>] Skipping module: {name}")
+            results[name] = {"checks": [{"name": name, "status": "skipped"}], "findings": []}
+            continue
+        print(f"[>] Running module: {name}")
+        try:
+            results[name] = fn()
+        except Exception as e:
+            results["errors"].append(f"{name}: {e}")
+            results[name] = {"checks": [], "findings": [], "error": str(e)}
 
     meta["finished_at"] = now_utc_iso()
     meta["status"] = "completed_with_errors" if results["errors"] else "completed"
@@ -209,7 +214,7 @@ def main() -> int:
         template_path=Path(__file__).parent / "templates" / "report_template.md",
     )
 
-    print("-" * 72)
+    print("-" * 74)
     print(f"[+] Scan complete. Status: {meta['status']}")
     print(f"[+] Report: {report_path}")
     print(f"[+] Raw outputs: {raw_dir}")

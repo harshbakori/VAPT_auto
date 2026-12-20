@@ -7,12 +7,20 @@
 > Use this tool **only** on systems you own or have explicit written permission to test. Unauthorized scanning may be illegal.
 > The tool requires `--authorized` to run.
 
-## Features (MVP)
+## Features
 
 - Single-command workflow: provide a target URL and run a structured VAPT scan
-- Modular tool execution (recon, port scan, web scan, nuclei templates)
+- Modular execution:
+  - Recon (WhatWeb, headers, DNS)
+  - Network (Nmap)
+  - Web (Nikto, Gobuster/FFuf)
+  - OWASP-oriented checks (security headers, cookies, CORS, XSS/SQL-error probes)
+  - API checks (endpoint discovery, GraphQL introspection, methods, verbose errors)
+  - Path traversal / LFI probes
+  - Nuclei signature scans
+  - Trivy (container image / filesystem / repo / IaC CVE scanning; optional)
 - Organized evidence/output directory per target + timestamp
-- Consolidated Markdown report with findings summary and raw tool logs
+- **CERT-In–style Markdown report** with severity table, CVSS/CWE/OWASP mapping, detailed findings, evidence, and declaration
 - Safe defaults (timeouts, scoped target host, authorization gate)
 
 ## Project Structure
@@ -21,14 +29,18 @@
 VAPT-auto/
 ├── vapt_auto.py          # Main CLI orchestrator
 ├── modules/
-│   ├── utils.py          # Shared helpers (command exec, logging, parsing)
+│   ├── utils.py          # Shared helpers (command exec, HTTP probes, findings)
 │   ├── recon.py          # WhatWeb, HTTP headers, basic tech recon
 │   ├── network.py        # Nmap port/service scan
 │   ├── web.py            # Nikto / gobuster / ffuf (optional)
 │   ├── vuln.py           # Nuclei scan
-│   └── report.py         # Markdown report generator
+│   ├── owasp.py          # OWASP header/cookie/CORS/injection checks
+│   ├── api.py            # API/GraphQL checks
+│   ├── traversal.py      # Path traversal / LFI probes
+│   ├── trivy.py          # Trivy image/fs/repo CVE scan
+│   └── report.py         # CERT-In style report generator
 ├── templates/
-│   └── report_template.md
+│   └── report_template.md  # CERT-In style report template
 ├── wordlists/            # Optional custom wordlists
 ├── reports/              # Scan outputs (gitignored)
 ├── requirements.txt
@@ -62,6 +74,20 @@ sudo apt install -y nmap whatweb nikto nuclei curl gobuster ffuf sqlmap
 python3 vapt_auto.py --url https://example.com --authorized
 ```
 
+### CERT-In-style run with Trivy
+
+```bash
+# Scan a container image with Trivy
+python3 vapt_auto.py --url https://example.com --authorized \
+  --client "Client Name" \
+  --trivy-mode image --trivy-target nginx:latest
+
+# Scan a local source directory / checked-out repo with Trivy
+python3 vapt_auto.py --url https://example.com --authorized \
+  --client "Client Name" \
+  --trivy-mode fs --trivy-target /path/to/app
+```
+
 ### Options
 
 - `--url` (required): Target URL (e.g. `https://target.tld`)
@@ -71,7 +97,10 @@ python3 vapt_auto.py --url https://example.com --authorized
 - `--wordlist PATH`: Wordlist for directory brute force (optional)
 - `--threads N`: Threads for supported tools (default: 10)
 - `--timeout SEC`: Per-command timeout seconds (default: 600)
-- `--skip nmap,nikto,gobuster,nuclei,whatweb`: Comma-separated modules/tools to skip
+- `--client NAME`: Client/entity name in the report header
+- `--trivy-mode image|fs|repo`: Trivy scan mode (default: `image`)
+- `--trivy-target PATH_OR_IMAGE`: Trivy target (image name, directory, or repo path)
+- `--skip nmap,nikto,gobuster,nuclei,whatweb,owasp,api,traversal,trivy`: Comma-separated modules/tools to skip
 
 ### Examples
 
@@ -97,16 +126,25 @@ reports/<target-host>/<YYYYmmdd_HHMMSS>/
 └── meta.json             # Scan metadata
 ```
 
+## CERT-In Submission Note
+
+This tool produces a **preliminary automated report** in a CERT-In–style structure. For an actual CERT-In empanelled VAPT submission you must still:
+
+- Manually validate every automated finding and remove false positives
+- Test authenticated flows, IDOR/BOLA, business logic, and session management by hand
+- Capture screenshots, timestamps, and request/response evidence per finding
+- Assign final CVSS vectors/severities after manual confirmation
+- Sign and issue the report under your empanelment
+
 ## Planned Enhancements
 
 - HTML/PDF report export
 - Authenticated scan support (cookies/headers/session replay)
 - Scope enforcement (allowlist CIDR/domains, exclude paths)
-- Risk scoring and deduped findings
+- Risk-based deduplication of findings
 - Plugin system for custom checks
 - Parallel task execution with rate limiting
 - Integration with Burp/ZAP exports
-- CVE mapping and remediation guidance library
 - CI-friendly JSON output for automation pipelines
 
 ## Disclaimer

@@ -2,41 +2,119 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .utils import read_text_if_exists
+from .utils import severity_counts, SEVERITY_ORDER
+
+
+SEV_ICON = {
+    "Critical": "🔴",
+    "High": "🟠",
+    "Medium": "🟡",
+    "Low": "🔵",
+    "Informational": "⚪",
+}
 
 
 def _status_icon(status: str | None) -> str:
     return {
-        "ok": "✅",
-        "error": "⚠️",
-        "timeout": "⏱️",
-        "missing": "❌",
-        "skipped": "⏭️",
-        "exception": "❌",
+        "ok": "✅", "error": "⚠️", "timeout": "⏱️", "missing": "❌",
+        "skipped": "⏭️", "exception": "❌", "pass": "✅", "missing_header": "⚠️",
+        "hit": "⚠️", "clean": "✅",
     }.get(status or "", "•")
 
 
 def _render_steps(steps: list[dict]) -> str:
     if not steps:
         return "_No steps recorded._"
-    lines = []
+    out = []
     for s in steps:
         name = s.get("name", "step")
         status = s.get("status", "unknown")
-        icon = _status_icon(status)
         detail = s.get("cmd_str") or s.get("reason") or s.get("error") or ""
         rc = s.get("returncode")
         rc_txt = f", rc={rc}" if rc is not None else ""
-        lines.append(f"- {icon} **{name}** — `{status}`{rc_txt}")
+        out.append(f"- {_status_icon(status)} **{name}** — `{status}`{rc_txt}")
         if detail:
-            lines.append(f"  - {detail}")
-        out = s.get("output_file")
-        if out:
-            lines.append(f"  - output: `{out}`")
+            out.append(f"  - {detail}")
+        if s.get("output_file"):
+            out.append(f"  - output: `{s['output_file']}`")
+    return "\n".join(out)
+
+
+def _render_checks(checks: list[dict]) -> str:
+    if not checks:
+        return "_No checks recorded._"
+    out = []
+    for c in checks:
+        name = c.get("name") or c.get("param") or c.get("path_probe") or "check"
+        status = c.get("status", "")
+        extra = []
+        for k in ("reason", "api_like", "hit", "payload", "status"):
+            if k in c and k not in ("status",):
+                extra.append(f"{k}={c[k]}")
+        out.append(f"- {_status_icon(str(status))} `{name}`" + (f" ({', '.join(extra)})" if extra else ""))
+    return "\n".join(out[:120])
+
+
+def _severity_table(findings: list[dict]) -> str:
+    counts = severity_counts(findings)
+    lines = ["| Severity | Count |", "|---|---:|"]
+    for sev in SEVERITY_ORDER:
+        lines.append(f"| {SEV_ICON.get(sev, '')} {sev} | {counts.get(sev, 0)} |")
+    lines.append(f"| **Total** | **{len(findings)}** |")
     return "\n".join(lines)
 
 
-def _render_list(items: list[str], empty: str = "_None detected by automated parser._") -> str:
+def _findings_table(findings: list[dict]) -> str:
+    if not findings:
+        return "_No findings were produced by automated checks. Manual testing is still required._"
+    lines = [
+        "| ID | Finding | Severity | CVSS | OWASP | Affected | Status |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for f in findings:
+        title = str(f.get("title", "")).replace("|", "\\|")
+        affected = str(f.get("affected_url", "")).replace("|", "\\|")
+        lines.append(
+            f"| {f.get('id','')} | {title} | {SEV_ICON.get(f.get('severity'), '')} {f.get('severity','')} "
+            f"| {f.get('cvss','N/A')} | {f.get('owasp','N/A')} | `{affected}` | {f.get('status','Open')} |"
+        )
+    return "\n".join(lines)
+
+
+def _findings_detail(findings: list[dict]) -> str:
+    if not findings:
+        return "_No findings to detail._"
+    blocks = []
+    for i, f in enumerate(findings, 1):
+        blocks.append(
+            f"""### {i}. {f.get('id','')} — {f.get('title','')}
+
+- **Severity:** {SEV_ICON.get(f.get('severity'), '')} {f.get('severity','')}
+- **CVSS:** {f.get('cvss','N/A')} ({f.get('cvss_vector','N/A')})
+- **CWE:** {f.get('cwe','N/A')}
+- **OWASP:** {f.get('owasp','N/A')}
+- **Affected URL/Asset:** `{f.get('affected_url','')}`
+- **Parameter:** `{f.get('parameter','')}`
+- **Status:** {f.get('status','Open')}
+
+**Description:** {f.get('description','')}
+
+**Evidence:**
+```text
+{f.get('evidence','')}
+```
+
+**Impact:** {f.get('impact','')}
+
+**Remediation:** {f.get('remediation','')}
+
+**Reference:** {f.get('reference','')}
+"""
+        )
+    return "\n".join(blocks)
+
+
+def _render_list(items: list[str], empty: str = "_None._") -> str:
     if not items:
         return empty
     return "\n".join(f"- `{i}`" for i in items)
@@ -48,79 +126,87 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
     network = results.get("network", {})
     web = results.get("web", {})
     vuln = results.get("vuln", {})
+    owasp = results.get("owasp", {})
+    api = results.get("api", {})
+    traversal = results.get("traversal", {})
+    trivy = results.get("trivy", {})
     errors = results.get("errors", [])
 
-    template = template_path.read_text(encoding="utf-8") if template_path.exists() else DEFAULT_TEMPLATE
+    all_findings = []
+    for section in (owasp, api, traversal, trivy):
+        all_findings.extend(section.get("findings", []) or [])
 
-    # Collect key previews
     nuclei_hits = vuln.get("nuclei_hits", []) or []
     open_ports = network.get("open_ports_preview", []) or []
 
-    replacements = {
+    template = template_path.read_text(encoding="utf-8") if template_path.exists() else ""
+    if not template:
+        template = "CERT-In Style VAPT Report\n\n{{exec_summary}}\n\n{{severity_table}}\n\n{{findings_table}}\n\n{{findings_detail}}"
+
+    tools = meta.get("tool_inventory", {})
+    tools_lines = "\n".join(
+        f"- {'✅' if ok else '❌'} `{name}`" for name, ok in tools.items()
+    ) or "_No inventory_"
+
+    replacement = {
         "{{generated_at}}": meta.get("finished_at") or meta.get("started_at", ""),
+        "{{started_at}}": meta.get("started_at", ""),
         "{{target_url}}": target.get("url", ""),
         "{{target_host}}": target.get("host", ""),
+        "{{client}}": meta.get("client", "Authorized Entity"),
         "{{profile}}": meta.get("profile", ""),
         "{{status}}": meta.get("status", ""),
         "{{output_dir}}": meta.get("output_dir", ""),
-        "{{tool_inventory}}": "\n".join(
-            f"- {'✅' if ok else '❌'} `{name}`" for name, ok in (meta.get("tool_inventory") or {}).items()
-        ) or "_No inventory_",
+        "{{scope}}": (
+            f"Single target: `{target.get('url','')}` (resolved host: `{target.get('host','')}`). "
+            f"Scan profile: `{meta.get('profile','')}`. Authorized testing only."
+        ),
+        "{{methodology}}": (
+            "1. Reconnaissance and technology fingerprinting\n"
+            "2. Network/service enumeration (Nmap)\n"
+            "3. Web server and content checks (Nikto, directory discovery)\n"
+            "4. OWASP-oriented header, CORS, cookie, and injection probes\n"
+            "5. API endpoint discovery, GraphQL introspection, and error analysis\n"
+            "6. Path traversal / LFI probes\n"
+            "7. Vulnerability scanning (Nuclei) and dependency/container scanning (Trivy, when configured)\n"
+            "8. Manual validation of all automated findings (required before final sign-off)"
+        ),
+        "{{tools}}": tools_lines,
+        "{{exec_summary}}": (
+            f"An authorized automated VAPT was performed against `{target.get('url','')}` on "
+            f"{meta.get('finished_at') or meta.get('started_at','')} using profile `{meta.get('profile','')}`. "
+            f"The automated phase produced **{len(all_findings)} structured finding(s)** across OWASP, API, "
+            f"path traversal, and dependency/container checks, plus signature-based results from Nuclei. "
+            f"All findings require manual validation before inclusion in a final CERT-In submission."
+        ),
+        "{{severity_table}}": _severity_table(all_findings),
+        "{{findings_table}}": _findings_table(all_findings),
+        "{{findings_detail}}": _findings_detail(all_findings),
+        "{{open_ports}}": _render_list(open_ports, "_No open-port lines parsed (see raw Nmap output)._"),
+        "{{nuclei_hits}}": _render_list(nuclei_hits, "_No Nuclei findings parsed (or Nuclei not run)._"),
         "{{recon_steps}}": _render_steps(recon.get("steps", [])),
         "{{network_steps}}": _render_steps(network.get("steps", [])),
         "{{web_steps}}": _render_steps(web.get("steps", [])),
         "{{vuln_steps}}": _render_steps(vuln.get("steps", [])),
-        "{{open_ports}}": _render_list(open_ports, "_No open-port lines parsed (see raw nmap output)._"),
-        "{{nuclei_hits}}": _render_list(nuclei_hits, "_No nuclei findings parsed (or nuclei not run)._"),
-        "{{errors}}": _render_list(errors, "_No execution errors recorded._"),
+        "{{owasp_checks}}": _render_checks(owasp.get("checks", [])),
+        "{{api_checks}}": _render_checks(api.get("checks", [])),
+        "{{traversal_checks}}": _render_checks(traversal.get("checks", [])),
+        "{{trivy_checks}}": _render_checks(trivy.get("checks", [])),
         "{{whatweb_preview}}": (recon.get("whatweb_preview") or "_No WhatWeb output._").strip(),
         "{{nmap_preview}}": (network.get("nmap_preview") or "_No Nmap output._").strip(),
         "{{nikto_preview}}": (web.get("nikto_preview") or "_No Nikto output._").strip(),
         "{{nuclei_preview}}": (vuln.get("nuclei_preview") or "_No Nuclei output._").strip(),
+        "{{trivy_preview}}": (trivy.get("evidence", {}).get("preview") or "_No Trivy output (configure --trivy-target)._").strip(),
+        "{{errors}}": _render_list(errors, "_No execution errors recorded._"),
         "{{notes}}": "\n".join(f"- {n}" for n in meta.get("notes", [])) or "- None",
+        "{{declaration}}": (
+            "This report was generated by an automated VAPT assist tool. The undersigned confirms that testing was "
+            "performed only against systems for which explicit written authorization was provided. Automated results "
+            "are preliminary and must be independently verified by a qualified tester before submission."
+        ),
     }
 
     out = template
-    for k, v in replacements.items():
-        out = out.replace(k, v)
-
+    for key, value in replacement.items():
+        out = out.replace(key, value)
     report_path.write_text(out, encoding="utf-8")
-
-
-DEFAULT_TEMPLATE = """# VAPT Auto Report
-
-- Generated: {{generated_at}}
-- Target: {{target_url}}
-- Host: {{target_host}}
-- Profile: {{profile}}
-- Status: {{status}}
-
-## Tool Inventory
-{{tool_inventory}}
-
-## Findings (Automated Parse)
-### Open Ports (Nmap)
-{{open_ports}}
-
-### Nuclei Hits
-{{nuclei_hits}}
-
-## Execution
-### Recon
-{{recon_steps}}
-
-### Network
-{{network_steps}}
-
-### Web
-{{web_steps}}
-
-### Vulnerability
-{{vuln_steps}}
-
-## Errors
-{{errors}}
-
-## Notes
-{{notes}}
-"""
