@@ -1,0 +1,5 @@
+# No external Python dependencies required for MVP (stdlib only).
+# Optional future additions:
+# rich
+# jinja2
+# pyyaml

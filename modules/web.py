@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from .utils import run_command, read_text_if_exists
+
+
+def run_web_scan(
+    target: dict,
+    raw_dir: Path,
+    tools: dict,
+    skip: set[str],
+    timeout: int,
+    threads: int,
+    profile: str,
+    wordlist: str | None,
+) -> dict:
+    results: dict = {"steps": []}
+    url = target["url"]
+
+    # Nikto
+    if "nikto" in skip or not tools.get("nikto"):
+        results["steps"].append({"name": "nikto", "status": "skipped", "reason": "nikto missing or skipped"})
+    else:
+        out = raw_dir / "web_nikto.txt"
+        cmd = ["nikto", "-host", url, "-ask", "no", "-nointeractive"]
+        # quick profile trims nikto runtime a bit
+        if profile == "quick":
+            cmd += ["-maxtime", "120"]
+        results["steps"].append({"name": "nikto", **run_command(cmd, out, timeout=timeout)})
+        results["nikto_preview"] = read_text_if_exists(out, max_chars=5000)
+
+    # Directory brute force (gobuster preferred, ffuf fallback) - optional but useful
+    if profile == "quick":
+        results["steps"].append({"name": "content_discovery", "status": "skipped", "reason": "quick profile"})
+        return results
+
+    wl = wordlist or "/usr/share/wordlists/dirb/common.txt"
+    wl_exists = Path(wl).exists()
+
+    if "gobuster" not in skip and tools.get("gobuster") and wl_exists:
+        out = raw_dir / "web_gobuster.txt"
+        cmd = [
+            "gobuster", "dir",
+            "-u", url,
+            "-w", wl,
+            "-q",
+            "-t", str(threads),
+            "--timeout", "10s",
+            "-k",
+        ]
+        results["steps"].append({"name": "gobuster", **run_command(cmd, out, timeout=timeout)})
+        results["gobuster_preview"] = read_text_if_exists(out, max_chars=5000)
+    elif "ffuf" not in skip and tools.get("ffuf") and wl_exists:
+        out = raw_dir / "web_ffuf.json"
+        cmd = [
+            "ffuf",
+            "-u", url.rstrip("/") + "/FUZZ",
+            "-w", wl,
+            "-t", str(threads),
+            "-timeout", "10",
+            "-k",
+            "-of", "json",
+            "-o", str(out),
+        ]
+        # ffuf writes its own output file; we still capture process output in a companion log
+        log = raw_dir / "web_ffuf.log.txt"
+        results["steps"].append({"name": "ffuf", **run_command(cmd, log, timeout=timeout)})
+        results["ffuf_output_file"] = str(out) if out.exists() else None
+    else:
+        reason = "no gobuster/ffuf available/enabled"
+        if not wl_exists:
+            reason = f"wordlist not found ({wl}); pass --wordlist"
+        results["steps"].append({"name": "content_discovery", "status": "skipped", "reason": reason})
+
+    return results
