@@ -51,17 +51,19 @@ def run_api_checks(
     skip: set[str],
     timeout: int,
     profile: str,
+    auth=None,
 ) -> dict:
     results: dict = {"checks": [], "findings": [], "evidence": {}}
     base = _base(target)
     findings = results["findings"]
     to = min(timeout, 25)
+    aheaders = auth.headers() if auth and auth.enabled else {}
 
     # --- API endpoint discovery (shallow, authorized) ---
     discovered = []
     for p in API_PATHS:
         u = base + p
-        r = http_request(u, timeout=to)
+        r = http_request(u, headers=aheaders, timeout=to)
         status = r["status"]
         body_l = r["body"].lower()
         looks_api = (
@@ -121,10 +123,12 @@ def run_api_checks(
 
     # --- GraphQL introspection ---
     gql_url = base + "/graphql"
+    gql_headers = dict(aheaders)
+    gql_headers["Content-Type"] = "application/json"
     gql = http_request(
         gql_url,
         method="POST",
-        headers={"Content-Type": "application/json"},
+        headers=gql_headers,
         data=json.dumps(GRAPHQL_INTROSPECTION),
         timeout=to,
     )
@@ -151,7 +155,7 @@ def run_api_checks(
         )
 
     # --- HTTP method check (OPTIONS) ---
-    opt = http_request(base + "/", method="OPTIONS", timeout=to)
+    opt = http_request(base + "/", method="OPTIONS", headers=aheaders, timeout=to)
     allow = opt["response_headers"].get("allow", "")
     results["evidence"]["options"] = {"status": opt["status"], "allow": allow}
     dangerous_methods = [m for m in ("PUT", "DELETE", "PATCH", "TRACE") if m in allow.upper()]
@@ -179,7 +183,7 @@ def run_api_checks(
     # --- Verbose error / stack trace probe (standard/full only) ---
     if profile != "quick":
         err_url = base + "/?id='"
-        r = http_request(err_url, timeout=to)
+        r = http_request(err_url, headers=aheaders, timeout=to)
         low = r["body"].lower()
         hit = None
         if any(e in low for e in SQLI_ERRORS):

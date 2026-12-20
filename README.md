@@ -88,6 +88,54 @@ python3 vapt_auto.py --url https://example.com --authorized \
   --trivy-mode fs --trivy-target /path/to/app
 ```
 
+### Authenticated scan (cookie from browser)
+
+```bash
+python3 vapt_auto.py --url https://example.com --authorized \
+  --cookie "session=abc123; csrftoken=xyz789"
+```
+
+### Authenticated scan (bearer token + custom headers)
+
+```bash
+python3 vapt_auto.py --url https://example.com --authorized \
+  --token "eyJhbGci..." \
+  --header "X-API-Key: your-key" \
+  --header "X-Tenant-ID: 42"
+```
+
+### Authenticated scan (cookie jar / auth file / form login)
+
+```bash
+# Netscape cookie jar exported from browser
+python3 vapt_auto.py --url https://example.com --authorized \
+  --cookie-file /path/to/cookies.txt
+
+# JSON auth file (see format below)
+python3 vapt_auto.py --url https://example.com --authorized \
+  --auth-file /path/to/auth.json
+
+# Basic form login (harvests Set-Cookie from the POST response)
+python3 vapt_auto.py --url https://example.com --authorized \
+  --login-url https://example.com/login \
+  --login-data "username=admin&password=secret"
+```
+
+`auth.json` format:
+
+```json
+{
+  "cookie": "session=abc123; csrftoken=xyz789",
+  "headers": {
+    "X-API-Key": "your-key",
+    "X-Tenant-ID": "42"
+  },
+  "token": "optional-bearer-token"
+}
+```
+
+Auth context is applied to curl-based recon, WhatWeb, Nikto, Gobuster/FFuf, Nuclei, and all OWASP/API/traversal HTTP probes. A preflight check records whether the session appears valid. Secrets are masked in `report.md`/`meta.json`, but **raw tool logs under `raw/` contain live session material — redact before sharing**.
+
 ### Options
 
 - `--url` (required): Target URL (e.g. `https://target.tld`)
@@ -100,7 +148,13 @@ python3 vapt_auto.py --url https://example.com --authorized \
 - `--client NAME`: Client/entity name in the report header
 - `--trivy-mode image|fs|repo`: Trivy scan mode (default: `image`)
 - `--trivy-target PATH_OR_IMAGE`: Trivy target (image name, directory, or repo path)
-- `--skip nmap,nikto,gobuster,nuclei,whatweb,owasp,api,traversal,trivy`: Comma-separated modules/tools to skip
+- `--cookie STRING`: Cookie header string
+- `--cookie-file PATH`: Netscape/Mozilla cookie jar
+- `--auth-file PATH`: JSON file with cookie/headers/token
+- `--token TOKEN`: Bearer token (`Authorization: Bearer ...`)
+- `--header "Name: value"`: Custom header (repeatable)
+- `--login-url URL` + `--login-data BODY`: Basic form login
+- `--skip nmap,nikto,gobuster,nuclei,whatweb,owasp,api,traversal,trivy,auth`: Comma-separated modules/tools to skip
 
 ### Examples
 

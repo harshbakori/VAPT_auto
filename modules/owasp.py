@@ -44,13 +44,15 @@ def run_owasp_checks(
     skip: set[str],
     timeout: int,
     profile: str,
+    auth=None,
 ) -> dict:
     results: dict = {"checks": [], "findings": [], "evidence": {}}
     url = target["url"]
     findings = results["findings"]
+    aheaders = auth.headers() if auth and auth.enabled else {}
 
     # Baseline response
-    base = http_request(url, timeout=min(timeout, 30))
+    base = http_request(url, headers=aheaders, timeout=min(timeout, 30))
     results["evidence"]["baseline"] = {
         "status": base["status"],
         "headers": base["response_headers"],
@@ -148,7 +150,9 @@ def run_owasp_checks(
 
     # --- CORS misconfiguration ---
     origin = "https://evil.example"
-    cors = http_request(url, headers={"Origin": origin}, timeout=min(timeout, 30))
+    cors_headers = dict(aheaders)
+    cors_headers["Origin"] = origin
+    cors = http_request(url, headers=cors_headers, timeout=min(timeout, 30))
     acao = cors["response_headers"].get("access-control-allow-origin", "")
     acac = cors["response_headers"].get("access-control-allow-credentials", "")
     results["evidence"]["cors"] = {"origin_sent": origin, "acao": acao, "acac": acac}
@@ -197,7 +201,7 @@ def run_owasp_checks(
     probe_params = ["q", "search", "query", "keyword", "name", "id", "term"]
     for param in probe_params:
         probe_url = url + "?" + urlencode({param: XSS_PAYLOAD})
-        r = http_request(probe_url, timeout=min(timeout, 20))
+        r = http_request(probe_url, headers=aheaders, timeout=min(timeout, 20))
         results["checks"].append({"name": f"xss_probe:{param}", "status": str(r["status"])})
         if XSS_PAYLOAD in r["body"] or "<script>alert('VAPTAuto')" in r["body"]:
             cvss, vector = _sev_to_cvss("High")
@@ -225,7 +229,7 @@ def run_owasp_checks(
     if profile != "quick":
         for param in ("id", "cat", "page", "product", "user"):
             probe_url = url + "?" + urlencode({param: "'"})
-            r = http_request(probe_url, timeout=min(timeout, 20))
+            r = http_request(probe_url, headers=aheaders, timeout=min(timeout, 20))
             low = r["body"].lower()
             if any(err in low for err in SQLI_ERRORS):
                 cvss, vector = _sev_to_cvss("High")

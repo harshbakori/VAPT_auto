@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ from modules.owasp import run_owasp_checks
 from modules.api import run_api_checks
 from modules.traversal import run_traversal_checks
 from modules.trivy import run_trivy_scan
+from modules.auth import auth_from_args
 from modules.report import generate_report
 
 
@@ -67,6 +69,24 @@ def parse_args() -> argparse.Namespace:
         "--trivy-target",
         default="",
         help="Target for Trivy: image name, directory path, or repo path/URL (optional)",
+    )
+
+    auth = p.add_argument_group("authenticated scan options")
+    auth.add_argument("--cookie", default="", help="Cookie header string, e.g. 'session=abc; token=xyz'")
+    auth.add_argument("--cookie-file", default="", help="Netscape/Mozilla cookie jar file")
+    auth.add_argument(
+        "--auth-file", default="",
+        help="JSON auth file: {'cookie': '...', 'headers': {...}, 'token': '...'}",
+    )
+    auth.add_argument("--token", default="", help="Bearer token (sets Authorization: Bearer <token>)")
+    auth.add_argument(
+        "--header", action="append", default=[],
+        help="Custom header 'Name: value' (repeatable)",
+    )
+    auth.add_argument("--login-url", default="", help="URL for a basic form login POST")
+    auth.add_argument(
+        "--login-data", default="",
+        help="POST body for form login, e.g. 'username=admin&password=pass'",
     )
     return p.parse_args()
 
@@ -115,6 +135,13 @@ def main() -> int:
         return 2
 
     skip = {s.strip().lower() for s in args.skip.split(",") if s.strip()}
+
+    try:
+        auth = auth_from_args(args)
+    except (ValueError, OSError, json.JSONDecodeError) as e:
+        print(f"[!] Auth setup failed: {e}", file=sys.stderr)
+        return 2
+
     ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     host_slug = safe_slug(target["host"])
     base_out = Path(args.out).expanduser().resolve()
@@ -134,6 +161,7 @@ def main() -> int:
         "timeout": args.timeout,
         "skip": sorted(skip),
         "trivy": {"mode": args.trivy_mode, "target": args.trivy_target or None},
+        "auth": auth.masked(),
         "tool_inventory": tools,
         "output_dir": str(scan_dir),
         "notes": [
@@ -155,38 +183,59 @@ def main() -> int:
         print(f"    - {name}: {'YES' if ok else 'NO'}")
     if skip:
         print(f"[*] Skipping: {', '.join(sorted(skip))}")
+    if auth.enabled:
+        print(f"[*] Authenticated scan: {', '.join(auth.sources)}")
+        if auth.login_info:
+            print(f"    - Form login status: {auth.login_info.get('status')} "
+                  f"(cookies harvested: {len(auth.login_info.get('cookies', []))})")
+            if auth.login_info.get("error"):
+                print(f"    - Login warning: {auth.login_info['error']}")
+    else:
+        print("[*] Unauthenticated scan (no cookies/headers supplied)")
 
     results = {
         "recon": {}, "network": {}, "web": {}, "vuln": {},
         "owasp": {}, "api": {}, "traversal": {}, "trivy": {},
-        "errors": [],
+        "auth": {}, "errors": [],
     }
+
+    # Auth preflight
+    if "auth" not in skip:
+        try:
+            results["auth"] = auth.preflight(target["url"], timeout=args.timeout)
+            print(f"[*] Auth preflight: {results['auth']['assessment']} "
+                  f"(status={results['auth']['status']})")
+        except Exception as e:
+            results["errors"].append(f"auth_preflight: {e}")
+            results["auth"] = {"assessment": f"preflight error: {e}"}
+    else:
+        results["auth"] = {"assessment": "skipped"}
 
     scan_steps = [
         ("recon", lambda: run_recon(
-            target=target, raw_dir=raw_dir, tools=tools, skip=skip, timeout=args.timeout)),
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip, timeout=args.timeout, auth=auth)),
         ("network", lambda: run_network_scan(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, profile=args.profile)),
+            timeout=args.timeout, profile=args.profile, auth=auth)),
         ("web", lambda: run_web_scan(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
             timeout=args.timeout, threads=args.threads,
-            profile=args.profile, wordlist=args.wordlist)),
+            profile=args.profile, wordlist=args.wordlist, auth=auth)),
         ("vuln", lambda: run_vuln_scan(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, profile=args.profile)),
+            timeout=args.timeout, profile=args.profile, auth=auth)),
         ("owasp", lambda: run_owasp_checks(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, profile=args.profile)),
+            timeout=args.timeout, profile=args.profile, auth=auth)),
         ("api", lambda: run_api_checks(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, profile=args.profile)),
+            timeout=args.timeout, profile=args.profile, auth=auth)),
         ("traversal", lambda: run_traversal_checks(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, profile=args.profile)),
+            timeout=args.timeout, profile=args.profile, auth=auth)),
         ("trivy", lambda: run_trivy_scan(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, mode=args.trivy_mode, scan_target=args.trivy_target)),
+            timeout=args.timeout, mode=args.trivy_mode, scan_target=args.trivy_target, auth=auth)),
     ]
 
     for name, fn in scan_steps:

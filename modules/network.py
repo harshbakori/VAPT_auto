@@ -5,7 +5,7 @@ from pathlib import Path
 from .utils import run_command, read_text_if_exists, summarize_nmap_grepable
 
 
-def run_network_scan(target: dict, raw_dir: Path, tools: dict, skip: set[str], timeout: int, profile: str) -> dict:
+def run_network_scan(target: dict, raw_dir: Path, tools: dict, skip: set[str], timeout: int, profile: str, auth=None) -> dict:
     results: dict = {"steps": []}
     host = target["host"]
 

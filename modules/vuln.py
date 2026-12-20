@@ -5,7 +5,7 @@ from pathlib import Path
 from .utils import run_command, read_text_if_exists, extract_nuclei_hits
 
 
-def run_vuln_scan(target: dict, raw_dir: Path, tools: dict, skip: set[str], timeout: int, profile: str) -> dict:
+def run_vuln_scan(target: dict, raw_dir: Path, tools: dict, skip: set[str], timeout: int, profile: str, auth=None) -> dict:
     results: dict = {"steps": []}
     url = target["url"]
 
@@ -15,6 +15,9 @@ def run_vuln_scan(target: dict, raw_dir: Path, tools: dict, skip: set[str], time
 
     out = raw_dir / "vuln_nuclei.txt"
     cmd = ["nuclei", "-u", url, "-no-color", "-stats", "false"]
+    if auth and auth.enabled:
+        for hs in auth.header_strings():
+            cmd += ["-H", hs]
 
     # profile tuning: keep quick light; full includes more templates by default behavior
     if profile == "quick":

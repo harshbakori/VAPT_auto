@@ -69,6 +69,7 @@ def run_trivy_scan(
     timeout: int,
     mode: str,
     scan_target: str,
+    auth=None,
 ) -> dict:
     results: dict = {"checks": [], "findings": [], "evidence": {}}
 

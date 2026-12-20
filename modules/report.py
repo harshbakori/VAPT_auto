@@ -130,6 +130,8 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
     api = results.get("api", {})
     traversal = results.get("traversal", {})
     trivy = results.get("trivy", {})
+    auth = meta.get("auth", {})
+    auth_preflight = results.get("auth", {})
     errors = results.get("errors", [])
 
     all_findings = []
@@ -159,7 +161,8 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
         "{{output_dir}}": meta.get("output_dir", ""),
         "{{scope}}": (
             f"Single target: `{target.get('url','')}` (resolved host: `{target.get('host','')}`). "
-            f"Scan profile: `{meta.get('profile','')}`. Authorized testing only."
+            f"Scan profile: `{meta.get('profile','')}`. Authorized testing only. "
+            f"Authenticated session: **{'Yes' if auth.get('enabled') else 'No'}**."
         ),
         "{{methodology}}": (
             "1. Reconnaissance and technology fingerprinting\n"
@@ -172,6 +175,23 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
             "8. Manual validation of all automated findings (required before final sign-off)"
         ),
         "{{tools}}": tools_lines,
+        "{{auth_context}}": (
+            f"- **Authenticated scan:** {'Yes' if auth.get('enabled') else 'No'}\n"
+            f"- **Sources:** {', '.join(auth.get('sources', [])) or 'None'}\n"
+            f"- **Cookie (masked):** `{auth.get('cookie_string','None')}`\n"
+            f"- **Headers (masked):**\n"
+            + "\n".join(f"  - `{k}`: `{v}`" for k, v in (auth.get("headers") or {}).items())
+            + "\n"
+            + (f"- **Form login:** status={auth.get('login', {}).get('status')}, "
+               f"cookies={len(auth.get('login', {}).get('cookies', []))}, "
+               f"error={auth.get('login', {}).get('error') or 'none'}\n"
+               if auth.get("login") else "")
+            + f"- **Preflight:** {auth_preflight.get('assessment','not run')} "
+              f"(status={auth_preflight.get('status')}, "
+              f"looks_like_login_page={auth_preflight.get('looks_like_login_page')})\n"
+            + "\n> **Note:** Raw tool logs under `raw/` may contain live session material. "
+              "Redact before sharing the report package."
+        ),
         "{{exec_summary}}": (
             f"An authorized automated VAPT was performed against `{target.get('url','')}` on "
             f"{meta.get('finished_at') or meta.get('started_at','')} using profile `{meta.get('profile','')}`. "

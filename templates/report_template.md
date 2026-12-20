@@ -25,6 +25,9 @@
 ### Tools Used
 {{tools}}
 
+### Authentication Context
+{{auth_context}}
+
 ## 3. Findings Summary
 
 ### Severity Distribution

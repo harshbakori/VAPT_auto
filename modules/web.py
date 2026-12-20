@@ -14,9 +14,11 @@ def run_web_scan(
     threads: int,
     profile: str,
     wordlist: str | None,
+    auth=None,
 ) -> dict:
     results: dict = {"steps": []}
     url = target["url"]
+    auth_headers = auth.header_strings() if auth and auth.enabled else []
 
     # Nikto
     if "nikto" in skip or not tools.get("nikto"):
@@ -24,6 +26,8 @@ def run_web_scan(
     else:
         out = raw_dir / "web_nikto.txt"
         cmd = ["nikto", "-host", url, "-ask", "no", "-nointeractive"]
+        for hs in auth_headers:
+            cmd += ["-header", hs]
         # quick profile trims nikto runtime a bit
         if profile == "quick":
             cmd += ["-maxtime", "120"]
@@ -49,6 +53,8 @@ def run_web_scan(
             "--timeout", "10s",
             "-k",
         ]
+        for hs in auth_headers:
+            cmd += ["-H", hs]
         results["steps"].append({"name": "gobuster", **run_command(cmd, out, timeout=timeout)})
         results["gobuster_preview"] = read_text_if_exists(out, max_chars=5000)
     elif "ffuf" not in skip and tools.get("ffuf") and wl_exists:
@@ -63,6 +69,8 @@ def run_web_scan(
             "-of", "json",
             "-o", str(out),
         ]
+        for hs in auth_headers:
+            cmd += ["-H", hs]
         # ffuf writes its own output file; we still capture process output in a companion log
         log = raw_dir / "web_ffuf.log.txt"
         results["steps"].append({"name": "ffuf", **run_command(cmd, log, timeout=timeout)})

@@ -40,11 +40,13 @@ def run_traversal_checks(
     skip: set[str],
     timeout: int,
     profile: str,
+    auth=None,
 ) -> dict:
     results: dict = {"checks": [], "findings": [], "evidence": {}}
     base = target["url"].rstrip("/")
     findings = results["findings"]
     to = min(timeout, 20)
+    aheaders = auth.headers() if auth and auth.enabled else {}
     payloads = TRAVERSAL_PAYLOADS if profile != "quick" else TRAVERSAL_PAYLOADS[:3]
     checked = 0
 
@@ -53,7 +55,7 @@ def run_traversal_checks(
         for payload in payloads:
             checked += 1
             u = base + "?" + urlencode({param: payload})
-            r = http_request(u, timeout=to)
+            r = http_request(u, headers=aheaders, timeout=to)
             low = r["body"].lower()
             hit = next((ind for ind in INDICATORS if ind.lower() in low), None)
             results["checks"].append(
@@ -90,7 +92,7 @@ def run_traversal_checks(
     for payload in payloads[:4]:
         checked += 1
         u = base + "/" + quote(payload, safe="%/\\.\\")
-        r = http_request(u, timeout=to, path_as_is=True)
+        r = http_request(u, headers=aheaders, timeout=to, path_as_is=True)
         low = r["body"].lower()
         hit = next((ind for ind in INDICATORS if ind.lower() in low), None)
         results["checks"].append({"path_probe": payload, "status": str(r["status"]), "hit": bool(hit)})
