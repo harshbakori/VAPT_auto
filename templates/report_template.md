@@ -72,6 +72,15 @@
 ### 5.9 DNS & security.txt Checks
 {{dns_checks}}
 
+### 5.10 HTTP Desync / Request Smuggling Checks
+{{desync_checks}}
+
+### 5.11 WAF Detection Checks
+{{waf_checks}}
+
+### 5.12 Infrastructure Hardening Checks
+{{infra_checks}}
+
 ## 6. Raw Evidence Previews
 
 ### WhatWeb
@@ -112,6 +121,21 @@
 ### DNS / security.txt
 ```text
 {{dns_preview}}
+```
+
+### HTTP Desync
+```text
+{{desync_preview}}
+```
+
+### WAF Detection
+```text
+{{waf_preview}}
+```
+
+### Infrastructure Hardening
+```text
+{{infra_preview}}
 ```
 
 ## 7. Execution Logs

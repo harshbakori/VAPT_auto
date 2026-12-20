@@ -134,6 +134,9 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
     tls = results.get("tls", {})
     api_deep = results.get("api_deep", {})
     dns = results.get("dns", {})
+    desync = results.get("desync", {})
+    waf = results.get("waf", {})
+    infra = results.get("infra", {})
     auth = meta.get("auth", {})
     auth_preflight = results.get("auth", {})
     errors = results.get("errors", [])
@@ -142,7 +145,7 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
         all_findings = list(findings)
     else:
         all_findings = []
-        for section in (owasp, api, traversal, trivy, tls, api_deep, dns):
+        for section in (owasp, api, traversal, trivy, tls, api_deep, dns, desync, waf, infra):
             all_findings.extend(section.get("findings", []) or [])
 
     nuclei_hits = vuln.get("nuclei_hits", []) or []
@@ -183,7 +186,9 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
             "8. TLS/SSL configuration review (testssl.sh, or Nmap/openssl fallback)\n"
             "9. Deep API checks: JS endpoint extraction, JWT analysis, BOLA-style ID probing, method/content-type tampering\n"
             "10. DNS and email-security checks: AXFR, SPF, DMARC, DKIM, CAA, security.txt\n"
-            "11. Manual validation of all automated findings (required before final sign-off)"
+            "11. HTTP desync/request-smuggling heuristics and WAF detection\n"
+            "12. Infrastructure service hardening checks (Nmap NSE)\n"
+            "13. Manual validation of all automated findings (required before final sign-off)"
         ),
         "{{tools}}": tools_lines,
         "{{auth_context}}": (
@@ -232,6 +237,9 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
         "{{tls_checks}}": _render_checks(tls.get("checks", [])),
         "{{api_deep_checks}}": _render_checks(api_deep.get("checks", [])),
         "{{dns_checks}}": _render_checks(dns.get("checks", [])),
+        "{{desync_checks}}": _render_checks(desync.get("checks", [])),
+        "{{waf_checks}}": _render_checks(waf.get("checks", [])),
+        "{{infra_checks}}": _render_checks(infra.get("checks", [])),
         "{{whatweb_preview}}": (recon.get("whatweb_preview") or "_No WhatWeb output._").strip(),
         "{{nmap_preview}}": (network.get("nmap_preview") or "_No Nmap output._").strip(),
         "{{nikto_preview}}": (web.get("nikto_preview") or "_No Nikto output._").strip(),
@@ -261,6 +269,17 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
             + "\n".join(f"- {e.get('path')}: status={e.get('status')}, contact={e.get('contact')}"
                         for e in dns.get("evidence", {}).get("security_txt", []))
         ).strip(),
+        "{{desync_preview}}": (
+            "\n".join(f"{k}: status={v.get('status')}, diff={v.get('differs_from_baseline')}"
+                      for k, v in desync.get("evidence", {}).get("variants", {}).items())
+            or "_No desync probes run._"
+        ),
+        "{{waf_preview}}": (
+            f"Fingerprints: {waf.get('evidence', {}).get('fingerprints', [])}\n"
+            + "\n".join(f"{p.get('probe')}: status={p.get('status')}, blocked={p.get('blocked')}"
+                        for p in waf.get("evidence", {}).get("probes", []))
+        ),
+        "{{infra_preview}}": (infra.get("evidence", {}).get("nse_preview") or "_No NSE output._").strip(),
         "{{errors}}": _render_list(errors, "_No execution errors recorded._"),
         "{{notes}}": "\n".join(f"- {n}" for n in meta.get("notes", [])) or "- None",
         "{{declaration}}": (

@@ -28,6 +28,9 @@ from modules.trivy import run_trivy_scan
 from modules.tls import run_tls_scan
 from modules.api_deep import run_api_deep
 from modules.dns_config import run_dns_config
+from modules.desync import run_desync_checks
+from modules.waf import run_waf_checks
+from modules.infra import run_infra_checks
 from modules.auth import auth_from_args
 from modules.scope import Scope
 from modules.findings import collect_findings, dedupe_findings, write_finding_files
@@ -64,7 +67,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--skip",
         default="",
-        help="Comma-separated tools/modules to skip (e.g. nikto,nuclei,api,tls,api_deep,dns)",
+        help="Comma-separated tools/modules to skip (e.g. nikto,nuclei,api,tls,api_deep,dns,desync,waf,infra)",
     )
     p.add_argument(
         "--trivy-mode",
@@ -222,6 +225,7 @@ def main() -> int:
         "recon": {}, "network": {}, "web": {}, "vuln": {},
         "owasp": {}, "api": {}, "traversal": {}, "trivy": {},
         "tls": {}, "api_deep": {}, "dns": {},
+        "desync": {}, "waf": {}, "infra": {},
         "auth": {}, "errors": [],
     }
 
@@ -269,6 +273,15 @@ def main() -> int:
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
             timeout=args.timeout, profile=args.profile, auth=auth, jwt_token=args.jwt)),
         ("dns", lambda: run_dns_config(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, auth=auth)),
+        ("desync", lambda: run_desync_checks(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, auth=auth)),
+        ("waf", lambda: run_waf_checks(
+            target=target, raw_dir=raw_dir, tools=tools, skip=skip,
+            timeout=args.timeout, auth=auth)),
+        ("infra", lambda: run_infra_checks(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
             timeout=args.timeout, auth=auth)),
     ]

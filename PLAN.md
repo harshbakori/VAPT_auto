@@ -7,10 +7,10 @@
 - [x] `manual_test_plan.md` generator (authz, business logic, evidence capture)
 - [x] HTML report export (self-contained CSS) + PDF via weasyprint/chromium
 
-## Batch 2 — Additional active checks
-- [ ] HTTP request smuggling / desync probes (CL.TE, TE.CL)
-- [ ] WAF fingerprinting + passive bypass hints
-- [ ] Infrastructure hardening checks (NSE: FTP/SSH/SMB/Redis/etc.)
+## Batch 2 — Additional active checks (implemented)
+- [x] HTTP request smuggling / desync probes (CL.TE, TE.CL)
+- [x] WAF fingerprinting + passive bypass hints
+- [x] Infrastructure hardening checks (NSE: FTP/SSH/SMB/Redis/etc.)
 
 ## Batch 3 — Extensibility & integration
 - [ ] Plugin system (`plugins/*.py` with `run(ctx)`)

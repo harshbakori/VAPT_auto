@@ -22,6 +22,9 @@
   - TLS/SSL configuration (testssl.sh if installed, otherwise Nmap `ssl-enum-ciphers` + openssl certificate/protocol checks)
   - Deep API: JS endpoint extraction, JWT analysis (alg:none/missing exp/expired/kid), BOLA-style ID probing, method/content-type tampering
   - DNS/email security: zone transfer (AXFR), SPF, DMARC, DKIM, CAA, and security.txt
+  - HTTP desync/request-smuggling heuristics (CL.TE, TE.CL, obfuscated TE)
+  - WAF fingerprinting + passive bypass hints
+  - Infrastructure hardening via Nmap NSE (FTP anon, SMB signing, Redis, MongoDB, Telnet)
 - Organized evidence/output directory per target + timestamp
 - **CERT-In–style Markdown report** with severity table, CVSS/CWE/OWASP mapping, detailed findings, evidence, and declaration
 - Safe defaults (timeouts, scoped target host, authorization gate)
@@ -44,6 +47,13 @@ VAPT-auto/
 │   ├── tls.py            # TLS/SSL config checks
 │   ├── api_deep.py       # JS endpoints, JWT, BOLA, method tampering
 │   ├── dns_config.py     # AXFR, SPF/DMARC/DKIM/CAA, security.txt
+│   ├── desync.py         # HTTP request smuggling heuristics
+│   ├── waf.py            # WAF fingerprinting + passive bypass hints
+│   ├── infra.py          # Nmap NSE service hardening checks
+│   ├── scope.py          # Domain/CIDR allowlists, path exclusions
+│   ├── findings.py       # Dedup, risk scoring, findings.json/summary.json
+│   ├── manual_plan.py    # Manual validation checklist generator
+│   ├── export.py         # HTML + PDF report export
 │   └── report.py         # CERT-In style report generator
 ├── templates/
 │   └── report_template.md  # CERT-In style report template
