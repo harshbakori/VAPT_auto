@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .utils import severity_counts, SEVERITY_ORDER
+from .findings import risk_score
 
 
 SEV_ICON = {
@@ -120,7 +121,7 @@ def _render_list(items: list[str], empty: str = "_None._") -> str:
     return "\n".join(f"- `{i}`" for i in items)
 
 
-def generate_report(report_path: Path, meta: dict, results: dict, template_path: Path) -> None:
+def generate_report(report_path: Path, meta: dict, results: dict, template_path: Path, findings: list[dict] | None = None) -> None:
     target = meta.get("target", {})
     recon = results.get("recon", {})
     network = results.get("network", {})
@@ -137,9 +138,12 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
     auth_preflight = results.get("auth", {})
     errors = results.get("errors", [])
 
-    all_findings = []
-    for section in (owasp, api, traversal, trivy, tls, api_deep, dns):
-        all_findings.extend(section.get("findings", []) or [])
+    if findings is not None:
+        all_findings = list(findings)
+    else:
+        all_findings = []
+        for section in (owasp, api, traversal, trivy, tls, api_deep, dns):
+            all_findings.extend(section.get("findings", []) or [])
 
     nuclei_hits = vuln.get("nuclei_hits", []) or []
     open_ports = network.get("open_ports_preview", []) or []
@@ -165,7 +169,8 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
         "{{scope}}": (
             f"Single target: `{target.get('url','')}` (resolved host: `{target.get('host','')}`). "
             f"Scan profile: `{meta.get('profile','')}`. Authorized testing only. "
-            f"Authenticated session: **{'Yes' if auth.get('enabled') else 'No'}**."
+            f"Authenticated session: **{'Yes' if auth.get('enabled') else 'No'}**. "
+            f"Configured scope: {meta.get('scope','all authorized targets')}."
         ),
         "{{methodology}}": (
             "1. Reconnaissance and technology fingerprinting\n"
@@ -206,6 +211,12 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
             f"All findings require manual validation before inclusion in a final CERT-In submission."
         ),
         "{{severity_table}}": _severity_table(all_findings),
+        "{{risk_summary}}": (
+            f"- **Risk score:** {risk_score(all_findings)['score']}/100 "
+            f"({risk_score(all_findings)['level']})\n"
+            f"- **Scope:** {meta.get('scope','All authorized targets')}"
+        ),
+        "{{scope_description}}": meta.get("scope", "All authorized targets"),
         "{{findings_table}}": _findings_table(all_findings),
         "{{findings_detail}}": _findings_detail(all_findings),
         "{{open_ports}}": _render_list(open_ports, "_No open-port lines parsed (see raw Nmap output)._"),

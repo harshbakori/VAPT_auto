@@ -30,6 +30,9 @@
 
 ## 3. Findings Summary
 
+### Risk Overview
+{{risk_summary}}
+
 ### Severity Distribution
 {{severity_table}}
 

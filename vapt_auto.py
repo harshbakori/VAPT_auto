@@ -29,6 +29,10 @@ from modules.tls import run_tls_scan
 from modules.api_deep import run_api_deep
 from modules.dns_config import run_dns_config
 from modules.auth import auth_from_args
+from modules.scope import Scope
+from modules.findings import collect_findings, dedupe_findings, write_finding_files
+from modules.manual_plan import generate_manual_plan
+from modules.export import export_html, export_pdf
 from modules.report import generate_report
 
 
@@ -94,6 +98,12 @@ def parse_args() -> argparse.Namespace:
 
     deep = p.add_argument_group("deep scan options")
     deep.add_argument("--jwt", default="", help="JWT token to analyse in the deep API module")
+
+    guard = p.add_argument_group("scope & output options")
+    guard.add_argument("--allow-domain", action="append", default=[], help="Allowed domain/suffix (repeatable)")
+    guard.add_argument("--allow-cidr", action="append", default=[], help="Allowed IP/CIDR (repeatable)")
+    guard.add_argument("--exclude-path", action="append", default=[], help="Excluded URL path prefix (repeatable)")
+    guard.add_argument("--no-pdf", action="store_true", help="Skip PDF export (HTML is always generated)")
     return p.parse_args()
 
 
@@ -140,6 +150,12 @@ def main() -> int:
         print("[!] --threads must be >=1 and --timeout must be >=30", file=sys.stderr)
         return 2
 
+    scope = Scope(args.allow_domain, args.allow_cidr, args.exclude_path)
+    in_scope, scope_reason = scope.check_target(target)
+    if not in_scope:
+        print(f"[!] Scope check failed: {scope_reason}", file=sys.stderr)
+        return 2
+
     skip = {s.strip().lower() for s in args.skip.split(",") if s.strip()}
 
     try:
@@ -169,6 +185,7 @@ def main() -> int:
         "trivy": {"mode": args.trivy_mode, "target": args.trivy_target or None},
         "auth": auth.masked(),
         "jwt_supplied": bool(args.jwt),
+        "scope": scope.describe(),
         "tool_inventory": tools,
         "output_dir": str(scan_dir),
         "notes": [
@@ -184,6 +201,7 @@ def main() -> int:
     print(f"Host:    {target['host']}")
     print(f"Profile: {args.profile}")
     print(f"Output:  {scan_dir}")
+    print(f"Scope:   {scope.describe()}")
     print("=" * 74)
     print("[*] Tool availability:")
     for name, ok in tools.items():
@@ -267,10 +285,21 @@ def main() -> int:
             results["errors"].append(f"{name}: {e}")
             results[name] = {"checks": [], "findings": [], "error": str(e)}
 
+    # Findings: collect, dedupe, enforce scope
+    raw_findings = collect_findings(results)
+    deduped = dedupe_findings(raw_findings)
+    if scope.enabled:
+        deduped = [f for f in deduped if scope.finding_allowed(f)]
+    results["findings_processed"] = {
+        "raw_count": len(raw_findings),
+        "deduplicated_count": len(deduped),
+    }
+
     meta["finished_at"] = now_utc_iso()
     meta["status"] = "completed_with_errors" if results["errors"] else "completed"
     write_json(scan_dir / "meta.json", meta)
     write_json(scan_dir / "results.json", results)
+    write_finding_files(scan_dir, deduped, meta)
 
     report_path = scan_dir / "report.md"
     generate_report(
@@ -278,12 +307,26 @@ def main() -> int:
         meta=meta,
         results=results,
         template_path=Path(__file__).parent / "templates" / "report_template.md",
+        findings=deduped,
     )
+
+    manual_path = scan_dir / "manual_test_plan.md"
+    generate_manual_plan(manual_path, meta, deduped)
+
+    html_path = scan_dir / "report.html"
+    export_result = export_html(report_path, html_path, title=f"VAPT Report - {target['host']}")
+    pdf_result = {"status": "skipped", "reason": "disabled by --no-pdf"}
+    if not args.no_pdf and export_result.get("status") == "ok":
+        pdf_result = export_pdf(html_path, scan_dir / "report.pdf")
 
     print("-" * 74)
     print(f"[+] Scan complete. Status: {meta['status']}")
-    print(f"[+] Report: {report_path}")
-    print(f"[+] Raw outputs: {raw_dir}")
+    print(f"[+] Report:       {report_path}")
+    print(f"[+] HTML:         {html_path}")
+    print(f"[+] PDF:          {pdf_result.get('path') or pdf_result.get('reason', pdf_result.get('status'))}")
+    print(f"[+] Findings:     {scan_dir / 'findings.json'}")
+    print(f"[+] Manual plan:  {manual_path}")
+    print(f"[+] Raw outputs:  {raw_dir}")
     if results["errors"]:
         print("[!] Errors:")
         for err in results["errors"]:

@@ -1,0 +1,25 @@
+# VAPT Auto — Remaining Work Plan
+
+## Batch 1 — Reporting & guards (implemented)
+- [x] Scope enforcement: domain allowlist, CIDR allowlist, path exclusions
+- [x] Finding deduplication + risk scoring
+- [x] Normalized `findings.json` / `summary.json` for CI pipelines
+- [x] `manual_test_plan.md` generator (authz, business logic, evidence capture)
+- [x] HTML report export (self-contained CSS) + PDF via weasyprint/chromium
+
+## Batch 2 — Additional active checks
+- [ ] HTTP request smuggling / desync probes (CL.TE, TE.CL)
+- [ ] WAF fingerprinting + passive bypass hints
+- [ ] Infrastructure hardening checks (NSE: FTP/SSH/SMB/Redis/etc.)
+
+## Batch 3 — Extensibility & integration
+- [ ] Plugin system (`plugins/*.py` with `run(ctx)`)
+- [ ] Parallel module execution with worker limit
+- [ ] Burp Suite XML / OWASP ZAP JSON report import
+
+## Known limitations (require manual testing)
+- Business-logic abuse, complex authz chains, multi-step flows
+- CAPTCHA/MFA/SSO/JavaScript-heavy login portals
+- WAF evasion beyond passive hints
+- OS-level CIS benchmarking (host access required)
+- Final CVSS adjudication and report sign-off under empanelment
