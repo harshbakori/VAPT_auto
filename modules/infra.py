@@ -42,7 +42,9 @@ def run_infra_checks(target, raw_dir, tools, skip, timeout, auth=None) -> dict:
     results["checks"].append({"name": "nmap_nse", **meta})
     text = read_text_if_exists(nmap_out, max_chars=30000) or read_text_if_exists(out, max_chars=30000)
     results["evidence"]["nse_preview"] = text[:6000]
-    low = text.lower()
+    # Ignore Nmap's header line (it repeats the script names and causes false positives).
+    script_text = "\n".join(l for l in text.splitlines() if not l.startswith("#"))
+    low = script_text.lower()
 
     if "anonymous ftp login allowed" in low:
         results["findings"].append(_finding(

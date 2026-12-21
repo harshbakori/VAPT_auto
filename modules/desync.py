@@ -11,6 +11,7 @@ ERROR_MARKERS = [
     "unrecognized transfer encoding", "content-length", "transfer-encoding",
     "bad request", "request smuggling", "cl.te", "te.cl", "conflicting",
     "invalid chunk", "chunked", "header value", "protocol error",
+    "connection reset", "connection timed out",
 ]
 
 
@@ -108,10 +109,12 @@ def run_desync_checks(target, raw_dir, tools, skip, timeout, auth=None) -> dict:
         length = _body_length(response)
         low = response.lower()
         markers = [m for m in ERROR_MARKERS if m in low]
+        transport_error = response.startswith("ERROR:") or status == "(none)"
         evidence["variants"][name] = {
             "status": status, "body_length": length,
-            "differs_from_baseline": status != baseline_status or abs(length - baseline_len) > 200,
+            "differs_from_baseline": (not transport_error) and (status != baseline_status or abs(length - baseline_len) > 200),
             "error_markers": markers,
+            "transport_error": transport_error,
             "preview": response[:1200],
         }
         results["checks"].append({
@@ -119,7 +122,7 @@ def run_desync_checks(target, raw_dir, tools, skip, timeout, auth=None) -> dict:
             "markers": markers,
         })
         # Differential without a clear rejection error is the strongest signal
-        if status != baseline_status and "400" not in status and "403" not in status and markers == []:
+        if (not transport_error) and status != "(none)" and status != baseline_status and "400" not in status and "403" not in status and markers == []:
             suspicious.append(name)
         if any(m in low for m in ("unrecognized transfer encoding", "request smuggling", "cl.te", "te.cl")):
             suspicious.append(name)
