@@ -19,9 +19,15 @@ SECURITY_HEADERS = {
 BAD_SERVER_HEADERS = ["server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version"]
 
 SQLI_ERRORS = [
-    "sql syntax", "mysql", "mariadb", "ora-", "postgresql", "psql", "sqlite",
-    "unclosed quotation", "quoted string not properly terminated", "warning: mysql",
-    "odbc", "jdbc", "syntax error in sql",
+    # Require database-error context, not bare technology names (marketing pages
+    # often list "PostgreSQL"/"MySQL" as stack items without any error).
+    "sql syntax", "error in your sql syntax", "syntax error in sql",
+    "unclosed quotation", "quoted string not properly terminated",
+    "warning: mysql", "mysql error", "mariadb error", "ora-",
+    "psql:", "org.postgresql.util.psqlexception", "postgres error",
+    "sqlite3.operationalerror", "sqlite error",
+    "odbc driver", "odbc error", "microsoft odbc", "java.sql.sqlexception",
+    "jdbc exception",
 ]
 
 XSS_PAYLOAD = "<script>alert('VAPTAuto')</script>"

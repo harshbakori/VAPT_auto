@@ -25,7 +25,16 @@ GRAPHQL_INTROSPECTION = {
     """
 }
 
-SQLI_ERRORS = ["sql syntax", "unclosed quotation", "mysql", "postgresql", "sqlite", "ora-", "odbc"]
+SQLI_ERRORS = [
+    # Error-context patterns only; bare product names appear in normal page content.
+    "sql syntax", "error in your sql syntax", "syntax error in sql",
+    "unclosed quotation", "quoted string not properly terminated",
+    "warning: mysql", "mysql error", "mariadb error", "ora-",
+    "psql:", "org.postgresql.util.psqlexception", "postgres error",
+    "sqlite3.operationalerror", "sqlite error",
+    "odbc driver", "odbc error", "microsoft odbc", "java.sql.sqlexception",
+    "jdbc exception",
+]
 
 STACK_ERRORS = ["traceback", "exception", "stack trace", "at ", "runtimeerror", "nullpointerexception"]
 
