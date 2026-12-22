@@ -166,6 +166,7 @@ def run_api_deep(target, raw_dir, tools, skip, timeout, profile, auth=None, jwt_
             candidates.append(u)
 
     bola_checked = 0
+    baseline_probe = http_request(base + "/__vapt_auto_not_found_9f3c__", headers=aheaders, timeout=to)
     for cand in candidates[:12]:
         parsed = urlparse(cand)
         if not _same_host(cand, host):
@@ -174,6 +175,21 @@ def run_api_deep(target, raw_dir, tools, skip, timeout, profile, auth=None, jwt_
         if not m:
             continue
         original_id = int(m.group(1))
+        orig = http_request(cand, headers=aheaders, timeout=to)
+        orig_body = (orig.get("body") or "")
+        orig_ct = (orig.get("response_headers") or {}).get("content-type", "").lower()
+        # Skip obvious SPA shell / HTML fallback / non-object responses.
+        if orig.get("status") not in (200, 201) or len(orig_body) < 20:
+            continue
+        if "text/html" in orig_ct:
+            # HTML is usually an app shell, not an object record.
+            if baseline_probe.get("status") == 200 and abs(len(orig_body) - len((baseline_probe.get("body") or ""))) < 64:
+                continue
+        if not ("application/json" in orig_ct or orig_body.lstrip().startswith("{") or orig_body.lstrip().startswith("[")):
+            continue
+        if any(x in orig_body.lower() for x in ("unauthorized", "forbidden", "access denied", "not found", "login")):
+            continue
+
         for alt_id in (original_id + 1, original_id - 1):
             if alt_id < 1:
                 continue
@@ -181,13 +197,19 @@ def run_api_deep(target, raw_dir, tools, skip, timeout, profile, auth=None, jwt_
             alt_path = parsed.path[:m.start(1)] + str(alt_id) + parsed.path[m.end(1):]
             alt_url = parsed._replace(path=alt_path).geturl()
             r = http_request(alt_url, headers=aheaders, timeout=to)
-            body_l = r.get("body", "").lower()
-            if r.get("status") == 200 and not any(x in body_l for x in ("unauthorized", "forbidden", "access denied", "not found")):
+            body = (r.get("body") or "")
+            body_l = body.lower()
+            ct = (r.get("response_headers") or {}).get("content-type", "").lower()
+            looks_object = ("application/json" in ct or body.lstrip().startswith("{") or body.lstrip().startswith("["))
+            same_shell = baseline_probe.get("status") == 200 and abs(len(body) - len((baseline_probe.get("body") or ""))) < 64 and "text/html" in ct
+            if (r.get("status") == 200 and looks_object and not same_shell
+                    and body != orig_body
+                    and not any(x in body_l for x in ("unauthorized", "forbidden", "access denied", "not found", "login", "<html"))):
                 findings.append(_finding(
                     f"API-BOLA-{bola_checked}", "Potential BOLA / IDOR on API Object ID",
                     "Medium", "CWE-639", "A1:2021 Broken Access Control", alt_url, "object id in path",
-                    f"Changing the object identifier from `{original_id}` to `{alt_id}` returned HTTP 200 without an authorization error. Manual confirmation required.",
-                    f"Original: {cand}\nModified: {alt_url}\nStatus: {r.get('status')}\nBody preview: {r.get('body','')[:1200]}",
+                    f"Changing the object identifier from `{original_id}` to `{alt_id}` returned a distinct object-like HTTP 200 response. Manual confirmation required (may be public data).",
+                    f"Original: {cand}\\nStatus: {orig.get('status')} CT={orig_ct} len={len(orig_body)}\\nModified: {alt_url}\\nStatus: {r.get('status')} CT={ct} len={len(body)}\\nBody preview: {body[:1200]}",
                     "If authorization is missing, an attacker can enumerate and read other users' objects.",
                     "Enforce object-level authorization checks server-side for every referenced object ID.",
                     "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/",

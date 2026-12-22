@@ -53,6 +53,64 @@ def _base(target: dict) -> str:
     return target["url"].rstrip("/")
 
 
+def _is_spa_fallback(candidate: dict, baseline: dict | None) -> bool:
+    """Detect SPA wildcard/soft-404 responses (200 HTML app shell for unknown routes)."""
+    if not baseline:
+        return False
+    if candidate.get("status") != 200 or baseline.get("status") != 200:
+        return False
+    ctype = (candidate.get("response_headers") or {}).get("content-type", "").lower()
+    btype = (baseline.get("response_headers") or {}).get("content-type", "").lower()
+    cbody = (candidate.get("body") or "").strip()
+    bbody = (baseline.get("body") or "").strip()
+    if not cbody or not bbody:
+        return False
+    # Exact or near-identical HTML shell for a random route is a strong SPA fallback signal.
+    if "text/html" in ctype and "text/html" in btype:
+        if cbody == bbody:
+            return True
+        # Same length + same title/root markers is also very likely the same shell.
+        if abs(len(cbody) - len(bbody)) < 32:
+            ctitle = cbody.lower().split("<title>",1)[-1].split("</title>",1)[0][:120]
+            btitle = bbody.lower().split("<title>",1)[-1].split("</title>",1)[0][:120]
+            if ctitle and ctitle == btitle:
+                return True
+    return False
+
+
+def _looks_like_swagger(r: dict) -> bool:
+    body = (r.get("body") or "")
+    low = body.lower()
+    ctype = (r.get("response_headers") or {}).get("content-type", "").lower()
+    # Require real Swagger/OpenAPI markers, not just any 200 HTML page containing words.
+    strong = [
+        "swagger-ui", "\"swagger\"", "\"openapi\"", "openapi.json",
+        "swaggereditor", "x-swagger-router-controller", "swaggerui-bundle",
+        "swagger-ui-bundle", "swagger-ui.css", "swagger-ui-standalone-preset",
+    ]
+    if any(s in low for s in strong):
+        # Avoid flagging plain app shells that merely mention swagger in a bundle name.
+        if "text/html" in ctype and "swagger-ui" not in low and "openapi" not in low:
+            return False
+        return True
+    # JSON OpenAPI spec
+    if ("application/json" in ctype or body.lstrip().startswith("{")) and ("\"openapi\"" in low or "\"swagger\"" in low):
+        return True
+    return False
+
+
+def _looks_like_actuator(r: dict) -> bool:
+    body = (r.get("body") or "")
+    low = body.lower()
+    ctype = (r.get("response_headers") or {}).get("content-type", "").lower()
+    # Real actuator responses are JSON and contain known keys/links.
+    actuator_markers = ["\"_links\"", "\"self\"", "\"health\"", "\"status\":\"up\"", "\"beans\"", "\"env\"", "actuator"]
+    if "application/json" in ctype or "application/vnd.spring-boot.actuator" in ctype:
+        return any(m in low for m in actuator_markers)
+    # Some actuator endpoints return plain text, but require explicit actuator structure.
+    return ("\"_links\"" in low and "actuator" in low)
+
+
 def run_api_checks(
     target: dict,
     raw_dir: Path,
@@ -68,6 +126,14 @@ def run_api_checks(
     to = min(timeout, 25)
     aheaders = auth.headers() if auth and auth.enabled else {}
 
+    # Baseline random path to detect SPA/soft-404 wildcard responses.
+    baseline = http_request(base + "/__vapt_auto_not_found_9f3c__", headers=aheaders, timeout=to)
+    results["evidence"]["wildcard_baseline"] = {
+        "status": baseline.get("status"),
+        "content_type": (baseline.get("response_headers") or {}).get("content-type", ""),
+        "length": len((baseline.get("body") or "")),
+    }
+
     # --- API endpoint discovery (shallow, authorized) ---
     discovered = []
     for p in API_PATHS:
@@ -75,20 +141,24 @@ def run_api_checks(
         r = http_request(u, headers=aheaders, timeout=to)
         status = r["status"]
         body_l = r["body"].lower()
+        spa_fallback = _is_spa_fallback(r, baseline)
         looks_api = (
             status == 200
+            and not spa_fallback
             and (
-                '"' in r["body"][:200]
-                or "swagger" in body_l
-                or "openapi" in body_l
+                ('"' in r["body"][:200] and "text/html" not in (r.get("response_headers") or {}).get("content-type", "").lower())
+                or _looks_like_swagger(r)
                 or "graphql" in body_l
-                or "actuator" in body_l
+                or _looks_like_actuator(r)
+                or (p == "/openapi.json" and ("\"openapi\"" in body_l or "\"swagger\"" in body_l))
             )
         )
-        results["checks"].append({"name": f"endpoint:{p}", "status": str(status), "api_like": bool(looks_api)})
+        results["checks"].append({"name": f"endpoint:{p}", "status": str(status), "api_like": bool(looks_api), "spa_fallback": spa_fallback})
         if looks_api:
             discovered.append({"path": p, "status": status, "snippet": r["body"][:500]})
             if p in ("/swagger", "/swagger-ui.html", "/swagger/index.html", "/api-docs", "/docs", "/redoc", "/openapi.json"):
+                if not _looks_like_swagger(r):
+                    continue
                 cvss, vector = _sev_to_cvss("Medium")
                 findings.append(
                     make_finding(
@@ -109,6 +179,8 @@ def run_api_checks(
                     )
                 )
             if p.startswith("/actuator"):
+                if not _looks_like_actuator(r):
+                    continue
                 cvss, vector = _sev_to_cvss("High")
                 findings.append(
                     make_finding(

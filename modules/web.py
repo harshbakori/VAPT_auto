@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .utils import run_command, read_text_if_exists
+from .utils import run_command, read_text_if_exists, http_request
 
 
 def run_web_scan(
@@ -42,6 +42,12 @@ def run_web_scan(
     wl = wordlist or "/usr/share/wordlists/dirb/common.txt"
     wl_exists = Path(wl).exists()
 
+    # Detect SPA/soft-404 wildcard responses so gobuster doesn't fail noisily.
+    wildcard = http_request(url.rstrip("/") + "/__vapt_auto_not_found_9f3c__", headers=auth.headers() if auth and auth.enabled else {}, timeout=min(timeout, 15))
+    wildcard_length = len((wildcard.get("body") or ""))
+    wildcard_status = wildcard.get("status")
+    results["wildcard_probe"] = {"status": wildcard_status, "length": wildcard_length}
+
     if "gobuster" not in skip and tools.get("gobuster") and wl_exists:
         out = raw_dir / "web_gobuster.txt"
         cmd = [
@@ -53,6 +59,9 @@ def run_web_scan(
             "--timeout", "10s",
             "-k",
         ]
+        # If random path returns 200 with stable length, exclude that wildcard response.
+        if wildcard_status == 200 and wildcard_length > 0:
+            cmd += ["--exclude-length", str(wildcard_length)]
         for hs in auth_headers:
             cmd += ["-H", hs]
         results["steps"].append({"name": "gobuster", **run_command(cmd, out, timeout=timeout)})
