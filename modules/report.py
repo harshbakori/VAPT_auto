@@ -121,6 +121,127 @@ def _render_list(items: list[str], empty: str = "_None._") -> str:
     return "\n".join(f"- `{i}`" for i in items)
 
 
+def _module_ran(results: dict, name: str) -> bool:
+    data = results.get(name)
+    if not isinstance(data, dict):
+        return False
+    checks = data.get("checks") or []
+    steps = data.get("steps") or []
+    if any(str(c.get("status", "")).lower() not in ("skipped",) for c in checks):
+        return True
+    if any(str(s.get("status", "")).lower() not in ("skipped",) for s in steps):
+        return True
+    return bool(data.get("findings")) or bool(data.get("evidence"))
+
+
+def _coverage_matrix(meta: dict, results: dict, findings: list[dict]) -> str:
+    target = meta.get("target", {})
+    auth = meta.get("auth", {})
+    tools = meta.get("tool_inventory", {})
+    exec_meta = meta.get("execution", {})
+    is_https = str(target.get("scheme", "")).lower() == "https"
+    only_port = bool(exec_meta.get("only_target_port"))
+    auth_enabled = bool(auth.get("enabled"))
+
+    has_owasp = _module_ran(results, "owasp")
+    has_api = _module_ran(results, "api") or _module_ran(results, "api_deep")
+    has_traversal = _module_ran(results, "traversal")
+    has_vuln = _module_ran(results, "vuln")
+    has_web = _module_ran(results, "web")
+    has_network = _module_ran(results, "network")
+    has_infra = _module_ran(results, "infra")
+    has_tls = _module_ran(results, "tls")
+    has_dns = _module_ran(results, "dns")
+    has_desync = _module_ran(results, "desync")
+    has_waf = _module_ran(results, "waf")
+    has_imported = _module_ran(results, "imported")
+    has_plugins = bool(results.get("plugins"))
+    has_trivy = _module_ran(results, "trivy")
+    trivy_target = (meta.get("trivy") or {}).get("target")
+
+    rows = [
+        ("DAST", "Authentication testing",
+         "Partial" if auth_enabled else "Manual / Partial",
+         "Auth preflight + cookie/token/header/login support" + (" (credentials/session supplied)." if auth_enabled else " (unauthenticated run; no login/lockout/MFA workflow).")),
+        ("DAST", "Authorization testing",
+         "Partial",
+         "BOLA-style ID probing in API deep checks; full role/permission matrix requires manual testing."),
+        ("DAST", "Session management & cookie security",
+         "Partial" if has_owasp else "Not covered",
+         "Cookie flag checks (HttpOnly/Secure/SameSite) and CORS checks; no session fixation/timeout/logout/rotation automation."),
+        ("DAST", "SQL Injection & XSS",
+         "Partial" if (has_owasp or has_vuln) else "Not covered",
+         "Error-based SQLi heuristics, reflected XSS probe, and Nuclei templates; no sqlmap exploitation workflow or blind/time-based/DOM XSS coverage."),
+        ("DAST", "Input validation & injection vulnerabilities",
+         "Partial" if (has_owasp or has_api or has_traversal or has_vuln) else "Not covered",
+         "SQLi/XSS/LFI-traversal/error probes + Nuclei; no dedicated SSRF/XXE/SSTI/command-injection/deserialization tests."),
+        ("DAST", "API security assessment",
+         "Partial" if has_api else "Not covered",
+         "Endpoint discovery, GraphQL introspection, method/content-type tampering, JWT analysis, BOLA probe, verbose-error checks."),
+        ("DAST", "Access control & privilege escalation",
+         "Manual",
+         "Not automated. Covered by manual test plan only."),
+        ("DAST", "HTTP security headers",
+         "Automated" if has_owasp else "Not covered",
+         "Checks for HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy, server disclosure."),
+        ("DAST", "SSL/TLS configuration assessment",
+         "Automated" if has_tls else ("N/A" if not is_https else "Not covered"),
+         "testssl/nmap ssl-enum-ciphers/openssl fallback." + (" Target is HTTP (no TLS)." if not is_https else "")),
+        ("DAST", "Sensitive information disclosure",
+         "Partial" if (has_owasp or has_api or has_web or has_vuln) else "Not covered",
+         "Header disclosure, error/stack-trace probes, Nikto/Nuclei signals, DNS/security.txt checks."),
+        ("DAST", "File upload & download security",
+         "Partial" if has_traversal else "Not covered",
+         "Path traversal/LFI download probes included; file upload abuse tests are not automated."),
+        ("DAST", "Application configuration & security misconfigurations",
+         "Partial" if (has_owasp or has_api or has_dns or has_waf or has_desync or has_infra) else "Not covered",
+         "Headers/CORS/methods/DNS email posture/WAF-desync/service fingerprinting/Nikto/Nuclei checks."),
+        ("VM VA (SSH authenticated)", "OS vulnerabilities / missing patches / outdated packages / known CVEs",
+         "Not covered",
+         "No SSH-authenticated host audit. Use credentialed VM scanner (OpenVAS/Nessus/Greenbone/agent) for patch/CVE validation."),
+        ("VM VA (SSH authenticated)", "SSH configuration weaknesses",
+         "Partial" if has_infra else "Not covered",
+         "Unauthenticated nmap ssh-auth-methods/ssh-hostkey only; no SSH credentialed config audit."),
+        ("VM VA (SSH authenticated)", "Insecure services and configurations",
+         "Partial" if (has_network or has_infra) else "Not covered",
+         "Network/service exposure fingerprinted remotely; no authenticated host configuration review."),
+        ("VM VA (SSH authenticated)", "File permissions & security misconfigurations",
+         "Not covered",
+         "Requires authenticated host access."),
+        ("Network & port assessment", "Open ports identification",
+         "Automated" if has_network else "Not covered",
+         f"Nmap port scan" + (f" scoped to target port {target.get('port')} only." if only_port else " (host-level scan profile).")),
+        ("Network & port assessment", "Running services detection",
+         "Automated" if has_network else "Not covered",
+         "Nmap service detection (-sV)."),
+        ("Network & port assessment", "Service version identification",
+         "Automated" if has_network else "Not covered",
+         "Nmap version detection (-sV); banner confidence depends on target response."),
+        ("Network & port assessment", "Unnecessary or exposed services",
+         "Partial" if (has_network or has_infra) else "Not covered",
+         "Exposed services reported; 'unnecessary' requires business/context confirmation."),
+        ("Workflow / deliverables", "VA workflow (scan/analyze/report/rescan)",
+         "Partial",
+         "Automated scan, analysis, and report generation implemented; remediation/re-scan/closure tracking is manual across runs."),
+        ("Workflow / deliverables", "Reporting deliverables",
+         "Automated",
+         "Report includes scope, tools/methodology, findings, severity, evidence, remediation, and manual test plan. Reassessment closure status is not auto-tracked across scans."),
+        ("SAST", "Static Application Security Testing (SAST)",
+         "Not covered",
+         "No source SAST engine integrated. Trivy was " + ("run for dependency/secret/misconfig scan" if has_trivy else "not configured") + (f" (target: {trivy_target})." if trivy_target else ".")),
+    ]
+
+    lines = [
+        "| Area | Requested Check | Status | Notes |",
+        "|---|---|---|---|",
+    ]
+    for area, item, status, note in rows:
+        lines.append(f"| {area} | {item} | {status} | {note.replace('|', '/')} |")
+    lines.append("")
+    lines.append("> Statuses reflect this scan's configuration and automated capabilities. 'Partial' means limited automation and/or manual validation is required.")
+    return "\n".join(lines)
+
+
 def generate_report(report_path: Path, meta: dict, results: dict, template_path: Path, findings: list[dict] | None = None) -> None:
     target = meta.get("target", {})
     recon = results.get("recon", {})
@@ -193,6 +314,7 @@ def generate_report(report_path: Path, meta: dict, results: dict, template_path:
             "13. Optional plugin checks and external Burp/ZAP finding imports\n"
             "14. Manual validation of all automated findings (required before final sign-off)"
         ),
+        "{{coverage_matrix}}": _coverage_matrix(meta, results, all_findings),
         "{{tools}}": tools_lines,
         "{{auth_context}}": (
             f"- **Authenticated scan:** {'Yes' if auth.get('enabled') else 'No'}\n"

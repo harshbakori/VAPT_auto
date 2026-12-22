@@ -22,6 +22,9 @@
 ### Methodology
 {{methodology}}
 
+### Coverage Matrix (Requested Scope Mapping)
+{{coverage_matrix}}
+
 ### Tools Used
 {{tools}}
 
