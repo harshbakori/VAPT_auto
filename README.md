@@ -87,8 +87,16 @@ Check/install on Kali:
 
 ```bash
 sudo apt update
-sudo apt install -y nmap whatweb nikto nuclei curl gobuster ffuf sqlmap
+sudo apt install -y nmap whatweb nikto nuclei curl gobuster ffuf sqlmap testssl.sh
 ```
+
+The scanner also supports:
+
+```bash
+python3 vapt_auto.py --url https://target --authorized --install-missing
+```
+
+When tools are missing, an interactive run will ask whether to install them (best effort). `trivy` and `testssl.sh` can be installed without apt into `~/.local/bin`.
 
 ## Usage
 

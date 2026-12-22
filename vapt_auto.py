@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import json
 import shutil
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -127,6 +128,7 @@ def parse_args() -> argparse.Namespace:
     ext.add_argument("--no-plugins", action="store_true", help="Disable plugin loading")
     ext.add_argument("--import-burp", default="", help="Import findings from a Burp Suite XML report")
     ext.add_argument("--import-zap", default="", help="Import findings from an OWASP ZAP JSON report")
+    ext.add_argument("--install-missing", action="store_true", help="Automatically install missing tools (best effort) without prompting")
     return p.parse_args()
 
 
@@ -147,12 +149,158 @@ def validate_url(url: str) -> dict:
     }
 
 
+TOOL_INSTALL_HINTS = {
+    "nmap": "sudo apt update && sudo apt install -y nmap",
+    "whatweb": "sudo apt update && sudo apt install -y whatweb",
+    "nikto": "sudo apt update && sudo apt install -y nikto",
+    "nuclei": "sudo apt update && sudo apt install -y nuclei  (or download release from GitHub projectdiscovery/nuclei)",
+    "curl": "sudo apt update && sudo apt install -y curl",
+    "gobuster": "sudo apt update && sudo apt install -y gobuster",
+    "ffuf": "sudo apt update && sudo apt install -y ffuf",
+    "sqlmap": "sudo apt update && sudo apt install -y sqlmap",
+    "trivy": "download official binary to ~/.local/bin/trivy",
+    "getent": "sudo apt update && sudo apt install -y libc-bin",
+    "dig": "sudo apt update && sudo apt install -y dnsutils",
+    "openssl": "sudo apt update && sudo apt install -y openssl",
+    "testssl.sh": "git clone --depth 1 https://github.com/testssl/testssl.sh.git ~/.local/share/testssl.sh && ln -sf ~/.local/share/testssl.sh/testssl.sh ~/.local/bin/testssl.sh",
+    "testssl": "same as testssl.sh (alias)",
+}
+
+APT_PACKAGES = {
+    "nmap": "nmap",
+    "whatweb": "whatweb",
+    "nikto": "nikto",
+    "nuclei": "nuclei",
+    "curl": "curl",
+    "gobuster": "gobuster",
+    "ffuf": "ffuf",
+    "sqlmap": "sqlmap",
+    "getent": "libc-bin",
+    "dig": "dnsutils",
+    "openssl": "openssl",
+}
+
+
 def tool_inventory() -> dict:
     tools = [
         "nmap", "whatweb", "nikto", "nuclei", "curl", "gobuster",
         "ffuf", "sqlmap", "trivy", "getent", "dig", "openssl", "testssl.sh", "testssl",
     ]
     return {t: bool(shutil.which(t)) for t in tools}
+
+
+def _is_interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _install_tool(name: str) -> tuple[bool, str]:
+    # Best-effort install for missing tools. Returns (success, message).
+    home = Path.home()
+    local_bin = home / ".local" / "bin"
+    local_share = home / ".local" / "share"
+    local_bin.mkdir(parents=True, exist_ok=True)
+    local_share.mkdir(parents=True, exist_ok=True)
+
+    if name == "trivy":
+        url = "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"
+        tgz = Path("/tmp/vapt-auto-trivy.tar.gz")
+        cmds = [
+            ["curl", "-fsSL", url, "-o", str(tgz)],
+            ["tar", "-xzf", str(tgz), "-C", str(local_bin), "trivy"],
+            ["chmod", "+x", str(local_bin / "trivy")],
+        ]
+        for cmd in cmds:
+            p = subprocess.run(cmd, capture_output=True, text=True)
+            if p.returncode != 0:
+                return False, (p.stderr or p.stdout or "install failed").strip()[:400]
+        return True, f"installed to {local_bin / 'trivy'}"
+
+    if name in ("testssl.sh", "testssl"):
+        dest = local_share / "testssl.sh"
+        if not (dest / "testssl.sh").exists():
+            p = subprocess.run(
+                ["git", "clone", "--depth", "1", "https://github.com/testssl/testssl.sh.git", str(dest)],
+                capture_output=True, text=True,
+            )
+            if p.returncode != 0:
+                return False, (p.stderr or p.stdout or "git clone failed").strip()[:400]
+        target = local_bin / "testssl.sh"
+        try:
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            target.symlink_to(dest / "testssl.sh")
+            target.chmod(0o755)
+        except Exception as e:
+            return False, str(e)
+        return True, f"installed to {target}"
+
+    pkg = APT_PACKAGES.get(name)
+    if not pkg:
+        return False, f"no automatic installer configured; install manually: {TOOL_INSTALL_HINTS.get(name, name)}"
+
+    has_sudo = bool(shutil.which("sudo")) and subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
+    if has_sudo:
+        sudo_prefix = ["sudo"]
+    else:
+        try:
+            import os
+            is_root = os.geteuid() == 0
+        except Exception:
+            is_root = False
+        if is_root:
+            sudo_prefix = []
+        else:
+            return False, f"needs sudo: sudo apt update && sudo apt install -y {pkg}"
+
+    p = subprocess.run(sudo_prefix + ["apt", "update"], capture_output=True, text=True)
+    if p.returncode != 0:
+        return False, (p.stderr or p.stdout or "apt update failed").strip()[:400]
+    p = subprocess.run(sudo_prefix + ["apt", "install", "-y", pkg], capture_output=True, text=True)
+    if p.returncode != 0:
+        return False, (p.stderr or p.stdout or "apt install failed").strip()[:400]
+    return True, f"installed apt package {pkg}"
+
+
+def maybe_offer_tool_installs(tools: dict, auto_yes: bool = False) -> dict:
+    missing = [name for name, ok in tools.items() if not ok]
+    # Don't nag about the testssl alias when testssl.sh is present
+    if "testssl.sh" in missing and tools.get("testssl"):
+        missing = [m for m in missing if m != "testssl.sh"]
+    if "testssl" in missing and tools.get("testssl.sh"):
+        missing = [m for m in missing if m != "testssl"]
+
+    if not missing:
+        return tools
+
+    print("[*] Missing tools detected:")
+    for name in missing:
+        hint = TOOL_INSTALL_HINTS.get(name, "install manually")
+        print(f"    - {name}: {hint}")
+
+    if not _is_interactive() and not auto_yes:
+        print("[*] Non-interactive session: skipping install prompt. Re-run with --install-missing to auto-install.")
+        return tools
+
+    if auto_yes:
+        answer = "y"
+    else:
+        try:
+            answer = input("[?] Install missing tools now? [y/N]: ").strip().lower()
+        except EOFError:
+            answer = "n"
+
+    if answer not in ("y", "yes"):
+        print("[*] Continuing without installing missing tools.")
+        return tools
+
+    for name in missing:
+        print(f"[>] Installing {name}...")
+        ok, msg = _install_tool(name)
+        if ok:
+            print(f"[+] {name}: {msg}")
+        else:
+            print(f"[!] {name}: {msg}")
+    return tool_inventory()
 
 
 def main() -> int:
@@ -200,6 +348,7 @@ def main() -> int:
     ensure_dir(raw_dir)
 
     tools = tool_inventory()
+    tools = maybe_offer_tool_installs(tools, auto_yes=getattr(args, "install_missing", False))
     only_port = args.only_target_port
     meta = {
         "tool": "VAPT Auto",
