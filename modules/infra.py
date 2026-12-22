@@ -27,7 +27,7 @@ def _finding(fid, title, severity, affected, description, evidence, remediation,
     )
 
 
-def run_infra_checks(target, raw_dir, tools, skip, timeout, auth=None) -> dict:
+def run_infra_checks(target, raw_dir, tools, skip, timeout, only_target_port=False, auth=None) -> dict:
     results = {"checks": [], "findings": [], "evidence": {}}
     if "infra" in skip or not tools.get("nmap"):
         results["checks"].append({"name": "infra", "status": "skipped", "reason": "infra skipped or nmap unavailable"})
@@ -36,8 +36,12 @@ def run_infra_checks(target, raw_dir, tools, skip, timeout, auth=None) -> dict:
     host = target["host"]
     out = raw_dir / "infra_nse.txt"
     nmap_out = raw_dir / "infra_nse.nmap"
-    cmd = ["nmap", "-Pn", "-sT", "--top-ports", "1000", "-p", PORTS,
-           "--script", SCRIPTS, "-oN", str(nmap_out), host]
+    if only_target_port:
+        # In port-scoped/staging mode, avoid scanning unrelated host services.
+        cmd = ["nmap", "-Pn", "-sT", "-p", str(target["port"]), "-sV", "-sC", "-oN", str(nmap_out), host]
+    else:
+        cmd = ["nmap", "-Pn", "-sT", "--top-ports", "1000", "-p", PORTS,
+               "--script", SCRIPTS, "-oN", str(nmap_out), host]
     meta = run_command(cmd, out, timeout=min(timeout, 300))
     results["checks"].append({"name": "nmap_nse", **meta})
     text = read_text_if_exists(nmap_out, max_chars=30000) or read_text_if_exists(out, max_chars=30000)

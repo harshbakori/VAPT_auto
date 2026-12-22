@@ -5,7 +5,16 @@ from pathlib import Path
 from .utils import run_command, read_text_if_exists, summarize_nmap_grepable
 
 
-def run_network_scan(target: dict, raw_dir: Path, tools: dict, skip: set[str], timeout: int, profile: str, auth=None) -> dict:
+def run_network_scan(
+    target: dict,
+    raw_dir: Path,
+    tools: dict,
+    skip: set[str],
+    timeout: int,
+    profile: str,
+    only_target_port: bool = False,
+    auth=None,
+) -> dict:
     results: dict = {"steps": []}
     host = target["host"]
 
@@ -13,8 +22,11 @@ def run_network_scan(target: dict, raw_dir: Path, tools: dict, skip: set[str], t
         results["steps"].append({"name": "nmap", "status": "skipped", "reason": "nmap missing or skipped"})
         return results
 
-    # Profile-based nmap args (safe-ish defaults; no exploit scripts)
-    if profile == "quick":
+    # Profile-based nmap args (safe-ish defaults; no exploit scripts).
+    # --only-target-port keeps the scan scoped to the app port in staging/single-service runs.
+    if only_target_port:
+        args = ["-T4", "-p", str(target["port"]), "-sV", "-sC"]
+    elif profile == "quick":
         args = ["-T4", "--top-ports", "200", "-sV"]
     elif profile == "full":
         args = ["-T4", "-p-", "-sV", "-sC"]

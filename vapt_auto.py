@@ -112,6 +112,11 @@ def parse_args() -> argparse.Namespace:
     guard.add_argument("--allow-domain", action="append", default=[], help="Allowed domain/suffix (repeatable)")
     guard.add_argument("--allow-cidr", action="append", default=[], help="Allowed IP/CIDR (repeatable)")
     guard.add_argument("--exclude-path", action="append", default=[], help="Excluded URL path prefix (repeatable)")
+    guard.add_argument(
+        "--only-target-port",
+        action="store_true",
+        help="Restrict network/infra port scanning to the target URL port only (recommended for staging/single-app scans)",
+    )
     guard.add_argument("--no-pdf", action="store_true", help="Skip PDF export (HTML is always generated)")
 
     ext = p.add_argument_group("execution & integration options")
@@ -195,6 +200,7 @@ def main() -> int:
     ensure_dir(raw_dir)
 
     tools = tool_inventory()
+    only_port = args.only_target_port
     meta = {
         "tool": "VAPT Auto",
         "version": "0.2.0",
@@ -213,6 +219,7 @@ def main() -> int:
             "parallel": args.parallel,
             "max_workers": args.max_workers if args.parallel else 1,
             "rate_limit": args.rate_limit,
+            "only_target_port": only_port,
         },
         "plugins_enabled": not args.no_plugins,
         "tool_inventory": tools,
@@ -228,6 +235,7 @@ def main() -> int:
     print("VAPT Auto (authorized scan) - CERT-In style reporting")
     print(f"Target:  {target['url']}")
     print(f"Host:    {target['host']}")
+    print(f"Port:    {target['port']}{' (port-scoped only)' if args.only_target_port else ''}")
     print(f"Profile: {args.profile}")
     print(f"Output:  {scan_dir}")
     print(f"Scope:   {scope.describe()}")
@@ -272,7 +280,8 @@ def main() -> int:
             target=target, raw_dir=raw_dir, tools=tools, skip=skip, timeout=args.timeout, auth=auth)),
         ("network", lambda: run_network_scan(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, profile=args.profile, auth=auth)),
+            timeout=args.timeout, profile=args.profile,
+            only_target_port=args.only_target_port, auth=auth)),
         ("web", lambda: run_web_scan(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
             timeout=args.timeout, threads=args.threads,
@@ -309,7 +318,7 @@ def main() -> int:
             timeout=args.timeout, auth=auth)),
         ("infra", lambda: run_infra_checks(
             target=target, raw_dir=raw_dir, tools=tools, skip=skip,
-            timeout=args.timeout, auth=auth)),
+            timeout=args.timeout, only_target_port=args.only_target_port, auth=auth)),
     ]
 
     pending = [(name, fn) for name, fn in scan_steps if name not in skip]
