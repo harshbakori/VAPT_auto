@@ -1,5 +1,7 @@
 # VAPT Auto — Remaining Work Plan
 
+> **Alpha release** — ideally run on Kali Linux. See [LICENSE](LICENSE) and [README.md](README.md) for legal/usage notices.
+
 ## Batch 1 — Reporting & guards (implemented)
 - [x] Scope enforcement: domain allowlist, CIDR allowlist, path exclusions
 - [x] Finding deduplication + risk scoring

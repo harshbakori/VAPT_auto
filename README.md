@@ -1,5 +1,12 @@
 # VAPT Auto
 
+> **ALPHA RELEASE — IDEALLY RUN ON KALI LINUX**
+>
+> This is an **alpha** version: expect breaking changes, incomplete coverage, and
+> false positives. All findings need manual validation. It is designed and
+> tested for **Kali Linux** (where the underlying security tools are packaged);
+> on other distributions you may need to install tools manually.
+
 **VAPT Auto** is a lightweight, modular automation scaffold for authorized web/application VAPT reconnaissance and scanning on Kali Linux.
 
 > ⚠️ **Legal & Ethical Use Only**
@@ -71,7 +78,7 @@ VAPT-auto/
 
 ## Requirements
 
-Designed for Kali Linux. Recommended tools:
+**Ideally run on Kali Linux** (alpha release; other distros are not officially supported). Recommended tools:
 
 - `python3`
 - `nmap`
@@ -284,4 +291,10 @@ This tool produces a **preliminary automated report** in a CERT-In–style struc
 
 ## Disclaimer
 
-This project is a security testing assistant, not a substitute for a full manual penetration test. Automated scans can miss business-logic flaws and may produce false positives.
+This is an **alpha**-stage security testing assistant, ideally run on **Kali Linux**, and is not a substitute for a full manual penetration test. Automated scans can miss business-logic flaws and may produce false positives.
+
+## License
+
+[MIT License](LICENSE) — Copyright (c) 2026 VAPT Auto contributors.
+
+The MIT License permits use, modification, and redistribution of the code; it does **not** grant permission to test any system. Use only on systems you own or have explicit written permission to test, and comply with all applicable laws. See the legal notice above and the mandatory `--authorized` gate.

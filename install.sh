@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+echo "[+] VAPT Auto (ALPHA) - ideally run on Kali Linux"
 echo "[+] Installing VAPT Auto recommended tools (Kali/Debian apt)..."
 if command -v apt >/dev/null 2>&1; then
   sudo apt update

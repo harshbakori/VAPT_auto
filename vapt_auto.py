@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """
-VAPT Auto - authorized VAPT automation scaffold for Kali Linux.
+VAPT Auto - authorized VAPT automation scaffold for Kali Linux (alpha).
+
+Ideally run on Kali Linux. Alpha version: expect false positives and incomplete
+coverage; manually validate all findings.
 
 Legal notice:
 Use only on systems you own or have explicit written permission to test.
+Licensed under the MIT License; see LICENSE.
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ from modules.importers import run_importers
 from modules.report import generate_report
 
 
-VERSION = "0.2.0"
+VERSION = "0.2.0-alpha"
 SUPPORTED_PROFILES = ("quick", "standard", "full")
 SUPPORTED_TRIVY_MODES = ("image", "fs", "repo")
 
@@ -93,13 +97,14 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="vapt_auto.py",
         formatter_class=_HelpFormatter,
-        description=r"""VAPT Auto - Authorized web/API/infrastructure VAPT automation.
+        description=r"""VAPT Auto - Authorized web/API/infrastructure VAPT automation (ALPHA).
 
 Runs modular DAST and network checks with a CERT-In-style report, JSON findings,
 raw tool evidence, and a manual validation checklist.
 
+PLATFORM: Ideally run on Kali Linux (alpha version; manually validate findings).
 LEGAL: --authorized is mandatory. Test only systems you own or have explicit
-written permission to test.""",
+written permission to test. Licensed under MIT (see LICENSE).""",
         epilog=r"""examples:
   Basic authorized web scan
     python3 vapt_auto.py --url https://example.com --authorized
@@ -194,6 +199,10 @@ output layout:
         "--install-missing", action="store_true",
         help="Automatically install missing tools (best effort) without prompting",
     )
+
+    if len(sys.argv) == 1:
+        p.print_help()
+        raise SystemExit(0)
 
     args = p.parse_args()
     if args.list_modules:
