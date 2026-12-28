@@ -46,65 +46,128 @@ from modules.importers import run_importers
 from modules.report import generate_report
 
 
-SUPPORTED_PROFILES = {"quick", "standard", "full"}
-SUPPORTED_TRIVY_MODES = {"image", "fs", "repo"}
+VERSION = "0.2.0"
+SUPPORTED_PROFILES = ("quick", "standard", "full")
+SUPPORTED_TRIVY_MODES = ("image", "fs", "repo")
+
+SCAN_MODULES = (
+    ("recon", "HTTP headers, body sample, WhatWeb, DNS"),
+    ("network", "Nmap port/service/version discovery"),
+    ("web", "Nikto and Gobuster/FFuf content discovery"),
+    ("vuln", "Nuclei signature-based vulnerability scanning"),
+    ("owasp", "Security headers, cookies, CORS, XSS/SQLi probes"),
+    ("api", "API/docs/GraphQL discovery, HTTP methods, error probes"),
+    ("traversal", "Path traversal / LFI probes"),
+    ("trivy", "Dependency/secret/misconfig scan (image, fs, or repo)"),
+    ("tls", "TLS/SSL config via testssl.sh or Nmap/openssl fallback"),
+    ("api_deep", "JS endpoint extraction, JWT analysis, BOLA/method tampering"),
+    ("dns", "AXFR, SPF, DMARC, DKIM, CAA, security.txt"),
+    ("desync", "HTTP request smuggling / desync heuristics"),
+    ("waf", "WAF fingerprinting and blocking probes"),
+    ("infra", "Nmap NSE service hardening checks"),
+)
+
+
+class _HelpFormatter(argparse.RawDescriptionHelpFormatter, argparse.ArgumentDefaultsHelpFormatter):
+    """Keep examples/description formatting while displaying meaningful option defaults."""
+
+    def __init__(self, prog: str) -> None:
+        super().__init__(prog, max_help_position=36, width=100)
+
+    def _get_help_string(self, action: argparse.Action) -> str:
+        help_text = action.help or ""
+        if "%(default)" not in help_text and action.default not in (None, "", [], False, argparse.SUPPRESS):
+            if action.option_strings or action.nargs == 0:
+                help_text += " (default: %(default)s)"
+        return help_text
+
+
+def _list_modules() -> None:
+    print("Available scan modules (disable with --skip name1,name2):")
+    for name, desc in SCAN_MODULES:
+        print(f"  {name:<12} {desc}")
+    raise SystemExit(0)
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="VAPT Auto - Authorized web/API/infra VAPT automation (CERT-In style reporting)"
+        prog="vapt_auto.py",
+        formatter_class=_HelpFormatter,
+        description=r"""VAPT Auto - Authorized web/API/infrastructure VAPT automation.
+
+Runs modular DAST and network checks with a CERT-In-style report, JSON findings,
+raw tool evidence, and a manual validation checklist.
+
+LEGAL: --authorized is mandatory. Test only systems you own or have explicit
+written permission to test.""",
+        epilog=r"""examples:
+  Basic authorized web scan
+    python3 vapt_auto.py --url https://example.com --authorized
+
+  Single-app staging scan (port-scoped; does not scan other host services)
+    python3 vapt_auto.py --url http://192.168.10.77:8085 --authorized --only-target-port
+
+  Fast parallel scan with rate limiting and automatic tool installation
+    python3 vapt_auto.py --url https://example.com --authorized --parallel \
+        --max-workers 4 --rate-limit 10 --install-missing
+
+  Authenticated scan + Trivy source repository scan
+    python3 vapt_auto.py --url https://example.com --authorized \
+        --cookie "session=..." --trivy-mode fs --trivy-target /path/to/repo
+
+  Import Burp/ZAP results and skip slow modules
+    python3 vapt_auto.py --url https://example.com --authorized \
+        --skip nuclei,infra --import-burp burp.xml --import-zap zap.json
+
+output layout:
+  reports/<host>/<timestamp>/
+    report.md, report.html, report.pdf   CERT-In-style report
+    findings.json, summary.json          structured findings and risk score
+    manual_test_plan.md                  manual validation checklist
+    raw/                                 command outputs and evidence
+""",
     )
-    p.add_argument("--url", required=True, help="Target URL (e.g. https://example.com)")
+
     p.add_argument(
-        "--authorized",
-        action="store_true",
-        help="Confirm you have explicit permission to test this target (required)",
-    )
-    p.add_argument("--client", default="Authorized Entity", help="Client/entity name for report header")
-    p.add_argument("--out", default="reports", help="Base output directory (default: reports)")
-    p.add_argument(
-        "--profile",
-        default="standard",
-        choices=sorted(SUPPORTED_PROFILES),
-        help="Scan profile (default: standard)",
-    )
-    p.add_argument("--wordlist", help="Wordlist for directory brute force (gobuster/ffuf)")
-    p.add_argument("--threads", type=int, default=10, help="Threads for supported tools")
-    p.add_argument("--timeout", type=int, default=600, help="Per-command timeout in seconds")
-    p.add_argument(
-        "--skip",
-        default="",
-        help="Comma-separated tools/modules to skip (e.g. nikto,nuclei,api,tls,api_deep,dns,desync,waf,infra)",
+        "--version", action="version", version=f"VAPT Auto {VERSION}",
+        help="Show program version and exit",
     )
     p.add_argument(
-        "--trivy-mode",
-        default="image",
-        choices=sorted(SUPPORTED_TRIVY_MODES),
-        help="Trivy scan mode: image, fs, repo (default: image)",
+        "--list-modules", action="store_true",
+        help="List available scan modules and exit",
     )
-    p.add_argument(
-        "--trivy-target",
-        default="",
-        help="Target for Trivy: image name, directory path, or repo path/URL (optional)",
+
+    core = p.add_argument_group("target & authorization")
+    core.add_argument("--url", help="Target URL (e.g. https://example.com or http://host:8085)")
+    core.add_argument(
+        "--authorized", action="store_true",
+        help="Required confirmation of explicit written authorization to test the target",
     )
+    core.add_argument("--client", default="Authorized Entity", help="Client/entity name for the report header")
+    core.add_argument("--out", default="reports", help="Base output directory for scan reports")
+
+    scan = p.add_argument_group("scan control")
+    scan.add_argument("--profile", choices=SUPPORTED_PROFILES, default="standard", help="Scan depth profile")
+    scan.add_argument("--wordlist", help="Wordlist for Gobuster/FFuf content discovery")
+    scan.add_argument("--threads", type=int, default=10, help="Threads for tools that support concurrency")
+    scan.add_argument("--timeout", type=int, default=600, help="Per-command timeout in seconds (minimum 30)")
+    scan.add_argument(
+        "--skip", default="",
+        help="Comma-separated modules/tools to skip; use --list-modules for module names",
+    )
+
+    trivy = p.add_argument_group("Trivy options")
+    trivy.add_argument("--trivy-mode", choices=SUPPORTED_TRIVY_MODES, default="image", help="Trivy scan mode")
+    trivy.add_argument("--trivy-target", default="", help="Trivy target: image name, local directory, or repo URL/path")
 
     auth = p.add_argument_group("authenticated scan options")
     auth.add_argument("--cookie", default="", help="Cookie header string, e.g. 'session=abc; token=xyz'")
     auth.add_argument("--cookie-file", default="", help="Netscape/Mozilla cookie jar file")
-    auth.add_argument(
-        "--auth-file", default="",
-        help="JSON auth file: {'cookie': '...', 'headers': {...}, 'token': '...'}",
-    )
+    auth.add_argument("--auth-file", default="", help="JSON auth file: {'cookie': '...', 'headers': {...}, 'token': '...'}")
     auth.add_argument("--token", default="", help="Bearer token (sets Authorization: Bearer <token>)")
-    auth.add_argument(
-        "--header", action="append", default=[],
-        help="Custom header 'Name: value' (repeatable)",
-    )
-    auth.add_argument("--login-url", default="", help="URL for a basic form login POST")
-    auth.add_argument(
-        "--login-data", default="",
-        help="POST body for form login, e.g. 'username=admin&password=pass'",
-    )
+    auth.add_argument("--header", action="append", default=[], help="Custom header 'Name: value' (repeatable)")
+    auth.add_argument("--login-url", default="", help="URL for a simple form login POST")
+    auth.add_argument("--login-data", default="", help="POST body for form login, e.g. 'username=admin&password=pass'")
 
     deep = p.add_argument_group("deep scan options")
     deep.add_argument("--jwt", default="", help="JWT token to analyse in the deep API module")
@@ -114,22 +177,30 @@ def parse_args() -> argparse.Namespace:
     guard.add_argument("--allow-cidr", action="append", default=[], help="Allowed IP/CIDR (repeatable)")
     guard.add_argument("--exclude-path", action="append", default=[], help="Excluded URL path prefix (repeatable)")
     guard.add_argument(
-        "--only-target-port",
-        action="store_true",
-        help="Restrict network/infra port scanning to the target URL port only (recommended for staging/single-app scans)",
+        "--only-target-port", action="store_true",
+        help="Restrict network/infra port scans to the target URL port (recommended for staging/single-app scans)",
     )
     guard.add_argument("--no-pdf", action="store_true", help="Skip PDF export (HTML is always generated)")
 
     ext = p.add_argument_group("execution & integration options")
     ext.add_argument("--parallel", action="store_true", help="Run independent modules concurrently")
-    ext.add_argument("--max-workers", type=int, default=4, help="Max workers for --parallel (default: 4)")
+    ext.add_argument("--max-workers", type=int, default=4, help="Worker count when --parallel is set")
     ext.add_argument("--rate-limit", type=float, default=0, help="Max HTTP probes/sec across all modules (0 = unlimited)")
     ext.add_argument("--plugins-dir", default="plugins", help="Directory containing plugin .py files")
     ext.add_argument("--no-plugins", action="store_true", help="Disable plugin loading")
     ext.add_argument("--import-burp", default="", help="Import findings from a Burp Suite XML report")
     ext.add_argument("--import-zap", default="", help="Import findings from an OWASP ZAP JSON report")
-    ext.add_argument("--install-missing", action="store_true", help="Automatically install missing tools (best effort) without prompting")
-    return p.parse_args()
+    ext.add_argument(
+        "--install-missing", action="store_true",
+        help="Automatically install missing tools (best effort) without prompting",
+    )
+
+    args = p.parse_args()
+    if args.list_modules:
+        _list_modules()
+    if not args.url:
+        p.error("the following arguments are required: --url")
+    return args
 
 
 def validate_url(url: str) -> dict:
@@ -352,7 +423,7 @@ def main() -> int:
     only_port = args.only_target_port
     meta = {
         "tool": "VAPT Auto",
-        "version": "0.2.0",
+        "version": VERSION,
         "started_at": now_utc_iso(),
         "client": args.client,
         "target": target,

@@ -101,6 +101,14 @@ When tools are missing, an interactive run will ask whether to install them (bes
 ## Usage
 
 ```bash
+# Full formatted help, grouped options, defaults, and examples
+python3 vapt_auto.py --help
+
+# Show version / list scan modules available for --skip
+python3 vapt_auto.py --version
+python3 vapt_auto.py --list-modules
+
+# Basic authorized scan
 python3 vapt_auto.py --url https://example.com --authorized
 ```
 
@@ -221,7 +229,10 @@ Auth context is applied to curl-based recon, WhatWeb, Nikto, Gobuster/FFuf, Nucl
 - `--import-burp FILE`, `--import-zap FILE`: Import external findings
 - `--no-pdf`: Skip PDF export
 - `--allow-domain`, `--allow-cidr`, `--exclude-path`: Scope guards
-- `--skip ...`: Comma-separated modules/tools to skip
+- `--only-target-port`: Restrict network/infra port scans to the target URL port (single-app/staging scans)
+- `--install-missing`: Install missing tools automatically without prompting
+- `--skip ...`: Comma-separated modules/tools to skip (`--list-modules` lists names)
+- `--version`, `--list-modules`, `--help`: CLI metadata and formatted help
 
 ### Examples
 
@@ -242,8 +253,13 @@ Reports are saved to:
 
 ```text
 reports/<target-host>/<YYYYmmdd_HHMMSS>/
-├── raw/                  # Raw tool outputs
-├── report.md             # Consolidated report
+├── raw/                  # Raw tool outputs and evidence
+├── report.md             # CERT-In-style Markdown report
+├── report.html           # HTML report
+├── report.pdf            # PDF report (unless --no-pdf)
+├── findings.json         # Structured findings
+├── summary.json          # Severity counts and risk score
+├── manual_test_plan.md   # Manual validation checklist
 └── meta.json             # Scan metadata
 ```
 
@@ -259,14 +275,12 @@ This tool produces a **preliminary automated report** in a CERT-In–style struc
 
 ## Planned Enhancements
 
-- HTML/PDF report export
-- Authenticated scan support (cookies/headers/session replay)
-- Scope enforcement (allowlist CIDR/domains, exclude paths)
-- Risk-based deduplication of findings
-- Plugin system for custom checks
-- Parallel task execution with rate limiting
-- Integration with Burp/ZAP exports
-- CI-friendly JSON output for automation pipelines
+- Authenticated VM/infrastructure vulnerability assessment (SSH-based checks)
+- File upload and business-logic test helpers
+- Source-code SAST integration alongside Trivy
+- Reassessment/closure tracking and diffing between scans
+- Evidence screenshots and per-finding request/response capture
+- CI-friendly exit codes / policy thresholds
 
 ## Disclaimer
 
