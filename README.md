@@ -7,7 +7,13 @@
 > tested for **Kali Linux** (where the underlying security tools are packaged);
 > on other distributions you may need to install tools manually.
 
-**VAPT Auto** is a lightweight, modular automation scaffold for authorized web/application VAPT reconnaissance and scanning on Kali Linux.
+## About
+
+**VAPT Auto** is an alpha-stage, MIT-licensed automation scaffold for **authorized**
+web, API, and infrastructure VAPT on **Kali Linux**. It combines modular DAST and
+network checks with a CERT-In-style report, structured findings, raw evidence, and
+a manual validation checklist. It is a starting point for security practitioners —
+not a replacement for manual testing, and not a CERT-In certification.
 
 > ⚠️ **Legal & Ethical Use Only**
 > 
